@@ -1,0 +1,69 @@
+"""Storage. Every read or write of a workspace's data names that workspace."""
+import os, sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+IST = timezone(timedelta(hours=5, minutes=30))
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS workspaces(id INTEGER PRIMARY KEY, name TEXT NOT NULL, sample INTEGER NOT NULL DEFAULT 0,
+  key TEXT UNIQUE NOT NULL, ai_calls INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL REFERENCES workspaces(id), name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN ('crm','sales','engineer','architect','vp','manager')), tower TEXT NOT NULL DEFAULT '',
+  chat_id INTEGER, code TEXT UNIQUE, step TEXT, stage_id INTEGER);
+CREATE TABLE IF NOT EXISTS stages(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL REFERENCES workspaces(id), tower TEXT NOT NULL,
+  name TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, flats INTEGER NOT NULL DEFAULT 0, plan TEXT NOT NULL,
+  locked INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'planned', due TEXT, note TEXT, finished TEXT, cert_no TEXT,
+  cert_file TEXT, approved_at TEXT, raised_at TEXT, blocked TEXT, sent_back TEXT, reminded TEXT, alerted TEXT, question TEXT,
+  round INTEGER NOT NULL DEFAULT 1);
+CREATE UNIQUE INDEX IF NOT EXISTS one_stage ON stages(ws, lower(tower), lower(name));
+CREATE TABLE IF NOT EXISTS photos(id INTEGER PRIMARY KEY, stage_id INTEGER NOT NULL REFERENCES stages(id) ON DELETE CASCADE,
+  round INTEGER NOT NULL, file_id TEXT, name TEXT);
+CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, stage_id INTEGER NOT NULL REFERENCES stages(id) ON DELETE CASCADE,
+  at TEXT NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, person_id INTEGER NOT NULL, stage_id INTEGER,
+  mine INTEGER NOT NULL, text TEXT NOT NULL, photos INTEGER NOT NULL DEFAULT 0, tg_id INTEGER, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS h1 ON history(stage_id); CREATE INDEX IF NOT EXISTS m1 ON messages(person_id);
+CREATE INDEX IF NOT EXISTS p1 ON people(chat_id);
+"""
+
+def folder():
+    path = Path(os.environ.get("DATA_DIR", "data"))
+    (path / "photos").mkdir(parents=True, exist_ok=True)
+    return path
+
+@contextmanager
+def connect():
+    con = sqlite3.connect(folder() / "siteyes.db", timeout=15)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
+
+def init():
+    with connect() as con:
+        con.execute("PRAGMA journal_mode=WAL")
+        con.executescript(SCHEMA)
+
+def rows(sql, *args):
+    with connect() as con:
+        return [dict(r) for r in con.execute(sql, args)]
+
+def row(sql, *args):
+    found = rows(sql, *args)
+    return found[0] if found else None
+
+def run(sql, *args):
+    """Returns (rows changed, new id)."""
+    with connect() as con:
+        cur = con.execute(sql, args)
+        return cur.rowcount, cur.lastrowid
+
+def now(): return datetime.now(IST)
+def stamp(): return now().strftime("%Y-%m-%d %H:%M")
+def today(): return now().date()
+def day(n, start=None): return ((date.fromisoformat(start) if start else today()) + timedelta(days=n)).isoformat()
+def nice(d): return f"{date.fromisoformat(d[:10]).day} {date.fromisoformat(d[:10]).strftime('%b')}" if d else ""
