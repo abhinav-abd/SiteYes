@@ -59,11 +59,17 @@ def people(ws, role, tower=None):
         found = [p for p in found if p["tower"].lower() == tower.lower()] or [p for p in found if not p["tower"]]
     return found
 
+def delete_workspace(ws):
+    """Everything in it, files included."""
+    files = [x["name"] for x in db.rows("SELECT p.name FROM photos p JOIN stages s ON s.id=p.stage_id WHERE s.ws=? AND p.name IS NOT NULL", ws)]
+    files += [x["cert_file"].split(":")[2] for x in db.rows("SELECT cert_file FROM stages WHERE ws=? AND cert_file LIKE '%:%:%'", ws)]
+    for t in ("messages", "history", "stages", "people"): db.run(f"DELETE FROM {t} WHERE ws=?", ws)
+    db.run("DELETE FROM workspaces WHERE id=?", ws)
+    for name in files: (db.folder() / "photos" / name).unlink(missing_ok=True)
+
 def drop_old_samples(days=14):
     """Sample projects are thrown away after two weeks."""
-    for w in db.rows("SELECT id FROM workspaces WHERE sample=1 AND created_at<?", db.day(-days)):
-        for t in ("messages", "history", "stages", "people"): db.run(f"DELETE FROM {t} WHERE ws=?", w["id"])
-        db.run("DELETE FROM workspaces WHERE id=?", w["id"])
+    for w in db.rows("SELECT id FROM workspaces WHERE sample=1 AND created_at<?", db.day(-days)): delete_workspace(w["id"])
 
 def photos(s): return db.rows("SELECT * FROM photos WHERE stage_id=? AND round=? ORDER BY id", s["id"], s["round"])
 

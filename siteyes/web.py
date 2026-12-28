@@ -2,7 +2,7 @@
 import os, re, secrets, sqlite3, time
 from collections import defaultdict, deque
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
-from . import db, flow, talk
+from . import backup, db, door, flow, talk
 from .flow import Refused
 
 SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
@@ -66,17 +66,26 @@ def state():
             if p["role"] in CHAT_ROLES:
                 chats[p["role"]] = db.rows("SELECT mine,text,photos,stage_id stage FROM messages WHERE person_id=? ORDER BY id DESC LIMIT 40", p["id"])[::-1]
                 chats[p["role"] + "_step"] = p["step"]
-    return jsonify(today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "pics": SAMPLE_PICS if w["sample"] else []})
+    return jsonify(today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "pics": SAMPLE_PICS if w["sample"] else [],
+                       "missing": [] if w["sample"] else [r for r in CHAT_ROLES if not db.row("SELECT 1 FROM people WHERE ws=? AND role=? AND chat_id IS NOT NULL", w["id"], r)]})
 
 def create_app():
     db.init()
     app = Flask(__name__, static_folder="static", static_url_path="/static")
     app.secret_key = secret()
+    if os.environ.get("BEHIND_PROXY") == "1":       # the host's proxy adds exactly one address
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.config.update(MAX_CONTENT_LENGTH=100_000, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=os.environ.get("HTTPS", "0") == "1",
                       PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30, SEND_FILE_MAX_AGE_DEFAULT=3600)
 
     def enter():
         """Who is this? Only the signed cookie decides the workspace."""
+        if session.get("uid"):
+            p = db.row("SELECT * FROM people WHERE id=? AND pw IS NOT NULL", session["uid"])
+            if not p or door.mark(p) != session.get("mark"): return False
+            g.ws, g.role, g.name, g.person = db.row("SELECT * FROM workspaces WHERE id=?", p["ws"]), p["role"], p["name"], p
+            return True
         w = session.get("key") and db.row("SELECT * FROM workspaces WHERE key=? AND sample=1", session["key"])
         if not w: return False
         g.ws, g.role, g.name = w, "crm", "You"
@@ -87,7 +96,7 @@ def create_app():
         if request.path.startswith("/api/") and request.method == "POST" and (request.headers.get("X-SiteYes") != "1" or not request.is_json):
             abort(403)      # another site cannot send this header
         if request.path.startswith(("/api/", "/photo/", "/cert/")) and request.path != "/api/sample" and not enter():
-            return jsonify(error="Please start again."), 401
+            return jsonify(error="Please log in again." if session.get("uid") else "Please start again.", login=bool(session.get("uid"))), 401
         if request.path.startswith("/api/") and request.method == "POST" and request.path != "/api/sample":
             if too_many("post", 120, 60): return jsonify(error="Too many taps. Please wait a minute."), 429
             body = request.get_json(silent=True)
@@ -99,7 +108,8 @@ def create_app():
     def headers(r):
         r.headers.update({"X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY",
                           "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
-        if request.path.startswith(("/api/", "/app", "/photo", "/cert")): r.headers["Cache-Control"] = "no-store"
+        if app.config["SESSION_COOKIE_SECURE"]: r.headers["Strict-Transport-Security"] = "max-age=31536000"
+        if not request.path.startswith("/static") and request.path not in ("/", "/healthz") or request.path.startswith(("/api/", "/app", "/photo", "/cert")): r.headers["Cache-Control"] = "no-store"
         return r
 
     @app.errorhandler(Refused)
@@ -188,4 +198,5 @@ def create_app():
         s = flow.stage(g.ws["id"], stage_id)
         return send_from_directory((db.folder() / "photos").resolve(), s["cert_file"].split(":")[2]) if s["cert_file"] and s["cert_file"].count(":") == 2 else abort(404)
 
+    door.add_pages(app, enter, too_many)
     return app

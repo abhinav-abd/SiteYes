@@ -1,0 +1,118 @@
+import re, zipfile
+import pytest
+from siteyes import backup, db, door, flow, web
+from siteyes.web import create_app
+
+@pytest.fixture(autouse=True)
+def limits(): web.hits.clear()
+
+@pytest.fixture
+def app(): return create_app()
+
+class Browser:
+    def __init__(self, app): self.c = app.test_client()
+    def form(self, path, follow=True, action=None, **data):
+        csrf = re.search(r'name="csrf" value="(\w+)"', self.c.get(path).text)[1]
+        return self.c.post(action or path, data={"csrf": csrf, **data}, follow_redirects=follow)
+    def signup(self, email="asha@example.com", project="Green Acres"):
+        return self.form("/signup", name="Asha", project=project, email=email, password="correct horse 9")
+    def api(self, path, **body): return self.c.post("/api/" + path, json=body, headers={"X-SiteYes": "1"})
+
+@pytest.fixture
+def asha(app):
+    b = Browser(app); r = b.signup(); assert "People on Green Acres" in r.text
+    return b
+
+def test_every_page_needs_a_login_except_the_public_ones(app):
+    app_rules = {r.rule for r in app.url_map.iter_rules()}
+    public = {"/", "/app", "/signup", "/login", "/logout", "/join/<code>", "/privacy", "/admin", "/healthz", "/static/<path:filename>", "/api/sample"}
+    c = app.test_client()
+    for rule in app_rules - public:
+        path = re.sub(r"<[^>]+>", "1", rule)
+        get, post = c.get(path), c.post(path, json={}, headers={"X-SiteYes": "1"})
+        assert get.status_code in (302, 401, 405) and post.status_code in (302, 401, 403, 405), rule
+        if get.status_code == 302: assert get.location == "/login"
+
+def test_signup_login_logout(app, asha):
+    asha.form("/account", action="/logout")
+    assert asha.c.get("/people").status_code == 302
+    assert "do not match" in asha.form("/login", email="asha@example.com", password="wrong password").text
+    asha.form("/login", email="ASHA@example.com", password="correct horse 9")
+    assert asha.c.get("/api/state").json["me"]["workspace"] == "Green Acres"
+    assert "already has an account" in Browser(app).signup().text
+    assert "correct horse" not in str(db.rows("SELECT * FROM people"))
+
+def test_bad_signups(app):
+    for bad in ({"password": "short"}, {"email": "nope"}, {"project": ""}):
+        r = Browser(app).form("/signup", **{"name": "A", "project": "P", "email": "a@b.co", "password": "long enough 1", **bad})
+        assert r.status_code == 400 and 'role="alert"' in r.text
+
+def test_guessing_is_slowed(app, asha):
+    b = Browser(app)
+    for _ in range(9): r = b.form("/login", email="asha@example.com", password="guess guess 1")
+    assert "Too many tries" in r.text
+
+def test_forms_from_other_sites_are_refused(app, asha):
+    for path in ("/people", "/signup", "/login", "/logout", "/account"): assert asha.c.post(path, data={"what": "remove", "id": "1"}).status_code == 403
+
+def test_invites_and_roles(app, asha):
+    asha.form("/people", what="add", name="Sunny", role="sales")
+    asha.form("/people", what="add", name="Ravi", role="engineer", tower="Tower B")
+    page = asha.c.get("/people").text
+    assert "https://t.me/" in page and "Tower B" in page
+    link = re.search(r"/join/[\w-]+", page)[0]
+    s = Browser(app); assert "Join Green Acres" in s.c.get(link).text
+    s.form(link, email="sunny@example.com", password="sales sales 12")
+    assert s.c.get(link).status_code == 404, "a link works once"
+    assert s.c.get("/api/state").json["me"]["role"] == "sales"
+    assert s.c.get("/people").status_code == 403
+    sid = asha.api("stage", tower="B", name="7th floor slab", plan=db.day(1)).json["items"][0]["id"]
+    for path, body in (("act", {"stage": sid, "action": "ask", "as": "crm"}), ("stage", {"tower": "C", "name": "x", "plan": db.day(1), "as": "crm"}), ("tap", {"stage": sid, "what": "yes", "as": "vp"}), ("reply", {"stage": sid, "text": "x", "as": "engineer"})):
+        assert s.api(path, **body).status_code == 409
+    who = db.row("SELECT id FROM people WHERE name='Sunny'")["id"]
+    asha.form("/people", what="link", id=who); assert s.c.get("/api/state").status_code == 401, "a new link logs the old one out"
+
+def test_projects_cannot_see_each_other(app, asha):
+    sid = asha.api("stage", tower="B", name="7th floor slab", plan=db.day(1)).json["items"][0]["id"]
+    (db.folder() / "photos" / "p.jpg").write_bytes(b"site")
+    pid = db.run("INSERT INTO photos(stage_id,round,file_id,name) VALUES(?,1,'f','p.jpg')", sid)[1]
+    db.run("UPDATE stages SET cert_file='doc:f:p.jpg' WHERE id=?", sid)
+    assert asha.c.get(f"/photo/{pid}").data == asha.c.get(f"/cert/{sid}").data == b"site"
+    eve = Browser(app); eve.signup("eve@example.com", "Rival")
+    assert eve.c.get(f"/photo/{pid}").status_code == 404 and eve.c.get(f"/cert/{sid}").status_code == 409
+    assert eve.api("act", stage=sid, action="ask").status_code == 409 and eve.c.get("/api/state").json["items"] == []
+    boss = db.row("SELECT id FROM people WHERE name='Asha' AND ws=1")["id"]
+    eve.form("/people", what="remove", id=boss); assert db.row("SELECT 1 FROM people WHERE id=?", boss)
+
+def test_names_cannot_inject_html(app, asha):
+    asha.form("/people", what="add", name="<script>x</script>", role="vp")
+    assert "<script>x" not in asha.c.get("/people").text
+
+def test_password_change_and_delete(app, asha):
+    other = Browser(app); other.form("/login", email="asha@example.com", password="correct horse 9")
+    asha.form("/account", what="password", password="correct horse 9", new="another horse 9")
+    assert other.c.get("/api/state").status_code == 401 and asha.c.get("/api/state").status_code == 200
+    assert "not your current" in asha.form("/account", what="delete", password="wrong").text
+    assert "deleted" in asha.form("/account", what="delete", password="another horse 9").text and not db.rows("SELECT 1 FROM people")
+
+def test_admin(app, monkeypatch):
+    b = Browser(app); assert b.c.get("/admin").status_code == 404
+    monkeypatch.setenv("ADMIN_KEY", "k" * 20)
+    assert "not right" in b.form("/admin", key="guess", what="numbers").text
+    assert "Projects signed up" in b.form("/admin", key="k" * 20, what="numbers").text
+    assert b.form("/admin", key="k" * 20, what="backup").data[:2] == b"PK"
+
+def test_backup_can_be_restored(ws, sid):
+    (db.folder() / "photos" / "a.jpg").write_bytes(b"photo")
+    saved = backup.full()
+    flow.delete_workspace(ws); (db.folder() / "photos" / "a.jpg").unlink()
+    old = backup.restore(saved)
+    assert flow.stage(ws, sid)["name"] == "7th floor slab" and (db.folder() / "photos" / "a.jpg").read_bytes() == b"photo"
+    assert (old / "siteyes.db").exists()
+    with zipfile.ZipFile(saved) as z: assert "secret" not in z.namelist()
+
+def test_daily_copies_are_kept_for_a_week(ws):
+    folder = db.folder() / "backups"; folder.mkdir()
+    for n in range(10): (folder / f"2020-01-{n + 10}.db").write_text("x")
+    backup.daily(); backup.daily()
+    assert len(list(folder.glob("*.db"))) == 7 and (folder / f"{db.today()}.db").exists()

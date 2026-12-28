@@ -1,35 +1,37 @@
-# Site milestone follow-up, version 1
+# SiteYes
 
-## Run it
-1. Install Python 3.10 or newer.
-2. Unzip, then open a terminal in this folder.
-3. `pip install -r requirements.txt`
-4. Copy `env.example` to a new file named `.env` and paste your BotFather token in it.
-   Never share this file or upload it anywhere.
-5. `python app.py`
-6. Open http://127.0.0.1:5000
+Gets a finished construction floor ready for a payment demand: the site engineer's photos, the architect's certificate and the VP's approval, handed to the CRM team. Engineers, architects and VPs use Telegram. The CRM team and Sales use the website.
 
-## First test
-1. Engineers: add a name and tower. Send the one-time link to that person (or to yourself).
-2. They open it and press Start.
-3. Ask site: fill the milestone and press Ask site.
-4. On Telegram, reply Done, Not yet or Blocked.
-5. Back on the web page (refresh), press Review.
+## Run it on your computer
+1. `pip install -r requirements.txt`
+2. Copy `env.example` to `.env` and paste your bot token.
+3. `python -m siteyes`, then open http://127.0.0.1:5000
 
-## Updating from step 1
-Stop the app. Copy the new files into your old folder. Keep your `.env` and `data.db`.
+Tests: `pip install pytest`, then `python -m pytest -q`.
+Check the AI on 30 replies (needs `ANTHROPIC_API_KEY`): `python tests/check_agent.py`. It must get 27 right.
 
-## Test the delays
-- Add a Project manager under People and open their link from a second Telegram account.
-- Reminder: set `REMINDER_HOUR=0`, restart, ask with reply-by today. It arrives within a minute.
-- Manager alert: ask with reply-by yesterday and do not reply. It arrives within a minute.
-- Delete `data.db` before the real pilot so test requests do not count.
+## Put it online (Railway)
+Any host works if it runs a Dockerfile, stays on and has a disk.
+1. On railway.com choose **New project**, **Deploy from GitHub repo**, and pick this repository.
+2. In the service, add a **Volume** with mount path `/data`. Without it, every update deletes your data.
+3. Under **Variables**, add `BOT_TOKEN` and `ADMIN_KEY` (at least 16 random characters). Add `ANTHROPIC_API_KEY` for the AI and `POSTHOG_KEY` for analytics.
+4. Under **Settings, Networking**, choose **Generate domain**. Open the address: the website should load.
+5. Stop any copy of the bot on your own computer. Only one copy may use a bot token.
 
-## Good to know
-- It runs only while this window is open and the computer is awake.
-- The web page opens only on this computer and has no login.
-- Data is in `data.db`, photos in `photos/`.
-- With an API key, the engineer's text reply and request details are sent to Anthropic. Photos are not.
+Keep it to one instance. Never put a key in GitHub or in a chat.
 
-## Not in version 1
-CRM integration, demand letters, AI photo checking, WhatsApp, dashboards.
+## Backups
+The database is copied every day and kept for 7 days on the same disk. Also download a full backup from `/admin` each week. To restore, stop the server, then `python -m siteyes.backup restore FILE.zip`.
+
+Forgot a password? A CRM team member can make a new link on the People page. If the only CRM person is locked out, run `python -m siteyes.reset EMAIL` on the server; it prints a one-time link code.
+
+## Where things are
+| File | Does |
+|---|---|
+| `flow.py` | The steps, and who may do what |
+| `agent.py` | Chooses the next action, and checks it |
+| `rules.py` | Reads replies without AI |
+| `talk.py` | What SiteYes says, reminders and alerts |
+| `telegram.py` | Telegram in and out |
+| `web.py`, `door.py` | Website, app, login and people |
+| `backup.py` | Backups |
