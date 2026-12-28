@@ -1,0 +1,96 @@
+"""Fixed rules that read a short engineer reply in English, Hindi or Marathi (Latin or Devanagari letters).
+They never guess: when a reply is unclear they ask."""
+import re
+from datetime import date, timedelta
+from . import db
+from .flow import PHOTOS_NEEDED
+
+MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
+DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6, "somvar": 0, "somwar": 0, "mangalvar": 1, "mangalwar": 1,
+        "budhvar": 2, "budhwar": 2, "guruvar": 3, "guruwar": 3, "shukravar": 4, "shukrawar": 4, "shanivar": 5, "shaniwar": 5, "ravivar": 6, "raviwar": 6}
+NUM = {"ek": 1, "one": 1, "do": 2, "don": 2, "two": 2, "teen": 3, "tin": 3, "three": 3, "char": 4, "chaar": 4, "four": 4, "paanch": 5, "panch": 5, "five": 5,
+       "six": 6, "chhe": 6, "saat": 7, "saath": 7, "seven": 7, "dus": 10, "das": 10, "ten": 10}
+DEVA = {"हो गया": " ho gaya ", "झाले": " zale ", "झालं": " zale ", "पूरा": " pura ", "नहीं": " nahi ", "नाही": " nahi ", "कल": " kal ", "उद्या": " udya ",
+        "काल": " kaal ", "आज": " aaj ", "परसों": " parso ", "परवा": " parwa ", "होगा": " hoga ", "होईल": " hoil ", "जाएगा": " jayega ", "जायेगा": " jayega ",
+        "दिन": " din ", "दिवस": " divas ", "बंद": " band ", "सीमेंट": " cement ", "स्टील": " steel ", "रुका": " ruka ", "बाकी": " baki "}
+
+NOT = r"\b(not|nahi|nahin|nai|nahiye|n't|isn'?t|baki|baaki|pending|incomplete|adhura|half|remaining|abhi tak)\b"
+BLOCK = r"\b(block(ed)?|stuck|stopped|ruka|ruk gaya|band|shortage|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike)\b"
+DONE = r"\b(done|finished|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho chuka|zal[ea]|jhal[ea]|zhal[ea]|pura|poora|cast hua|casted|over|khatam|ready)\b"
+FUTURE = r"\b(will|hoga|hogi|ho ?jaye?ga|hojayega|jayega|jaega|hoil|hou jail|karenge|tak|by|expected|lagega|lagenge|more|next|udya|tomorrow|in \d+)\b"
+
+def clean(text):
+    text = (text or "").lower().replace("’", "'")
+    for k, v in DEVA.items():
+        text = text.replace(k, v)
+    return re.sub(r"\s+", " ", text).strip()
+
+def find_date(text, future):
+    """future decides what 'kal' (yesterday or tomorrow) and a bare weekday mean."""
+    now, sign = db.today(), 1 if future else -1
+    if m := re.search(r"\b(\d{4})-(\d\d)-(\d\d)\b", text):
+        return _make(*map(int, m.groups()))
+    if m := re.search(r"\b(\d{1,2})(?:st|nd|rd|th|ko)?[ \-]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*", text) or \
+            re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* (\d{1,2})\b", text):
+        a, b = m.groups()
+        d, mon = (int(a), MONTHS[b]) if a.isdigit() else (int(b), MONTHS[a])
+        return _near(d, mon, future)
+    if m := re.search(r"\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b", text):
+        d, mon, y = m.groups()
+        return _make(int(y) + (2000 if int(y) < 100 else 0), int(mon), int(d)) if y else _near(int(d), int(mon), future)
+    if re.search(r"\b(day after tomorrow|parso|parson|parwa)\b", text): return now + timedelta(days=2 * sign)
+    if re.search(r"\b(tomorrow|udya)\b", text): return now + timedelta(days=1)
+    if re.search(r"\b(yesterday|kaal)\b", text): return now - timedelta(days=1)
+    if re.search(r"\bkal\b", text): return now + timedelta(days=sign)
+    if re.search(r"\b(today|aaj|aj|abhi|just now)\b", text): return now
+    if m := re.search(r"\b(\d{1,2}|" + "|".join(NUM) + r")\s*(?:more |aur |or )?(day|din|divas|week|hafte|hafta|athvada)", text):
+        n = int(m[1]) if m[1].isdigit() else NUM[m[1]]
+        return now + timedelta(days=sign * n * (1 if m[2] in ("day", "din", "divas") else 7))
+    if re.search(r"\b(next week|agle hafte|pudhchya athvadyat)\b", text): return now + timedelta(days=7)
+    for word, n in DAYS.items():
+        if re.search(rf"\b{word}[a-z]*\b", text) and not (word == "sun" and "sunny" in text):
+            gap = (n - now.weekday()) % 7 if future else (now.weekday() - n) % 7
+            return now + timedelta(days=sign * (gap or 7 * future))
+    return None
+
+def _make(y, m, d):
+    try:
+        return date(y, m, d)
+    except ValueError:
+        return None
+
+def _near(d, m, future):
+    now = db.today()
+    found = _make(now.year, m, d)
+    if found and future and found < now: found = _make(now.year + 1, m, d)
+    if found and not future and found > now: found = _make(now.year - 1, m, d)
+    return found
+
+def read(text, hint=None):
+    """Returns (kind, date): kind is finished, later, blocked or None."""
+    t = clean(text)
+    if not t: return None, None
+    if hint == "why": return "blocked", None
+    if re.search(BLOCK, t): return "blocked", None
+    unfinished = re.search(NOT, t)
+    if hint == "when" or unfinished or (re.search(FUTURE, t) and not re.search(r"\b(ho ?gaya|hogaya|cast hua|done|finished|completed|zal[ea])\b", t)):
+        when = find_date(t, True)
+        return ("later", when) if when or unfinished or hint == "when" or re.search(FUTURE, t) else (None, None)
+    if re.search(DONE, t): return "finished", find_date(t, False)
+    if when := find_date(t, False): return "finished" if when <= db.today() else "later", when
+    return None, None
+
+def decide(photos, text, hint=None):
+    """One action, in the same shape the agent uses."""
+    kind, when = read(text, hint)
+    left = PHOTOS_NEEDED - photos
+    if kind == "blocked": return {"action": "alert_manager", "why": text.strip()[:200], "reason": "The engineer says the work is blocked."}
+    if kind == "later":
+        if when: return {"action": "move_date", "date": when.isoformat(), "reason": f"The engineer gave a new date, {db.nice(when.isoformat())}."}
+        return {"action": "ask", "question": "When will it be finished? Type a date, like 2 Jan.", "reason": "The work is not finished and no new date was given."}
+    if left > 0 and (photos or kind == "finished"):
+        return {"action": "ask", "question": f"I have {photos} of {PHOTOS_NEEDED} photos. Please send {left} more." if photos else f"Please send {PHOTOS_NEEDED} photos of the finished work.",
+                "reason": f"{left} photo{'s' if left > 1 else ''} missing."}
+    if kind == "finished" and when: return {"action": "pass_on", "date": when.isoformat(), "reason": f"{PHOTOS_NEEDED} photos and a finish date were given."}
+    if left <= 0: return {"action": "ask", "question": "Got the photos. On which date did the work finish?", "reason": "The finish date is missing."}
+    return {"action": "ask", "question": f"Is it finished? If yes, send {PHOTOS_NEEDED} photos and the date. If not, tell me when it will be.", "reason": "The reply was not clear."}
