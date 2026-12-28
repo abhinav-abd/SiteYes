@@ -7,7 +7,7 @@ from pathlib import Path
 IST = timezone(timedelta(hours=5, minutes=30))
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspaces(id INTEGER PRIMARY KEY, name TEXT NOT NULL, sample INTEGER NOT NULL DEFAULT 0,
-  key TEXT UNIQUE NOT NULL, ai_calls INTEGER NOT NULL DEFAULT 0, last_seen TEXT, created_at TEXT NOT NULL);
+  key TEXT UNIQUE NOT NULL, ai_calls INTEGER NOT NULL DEFAULT 0, last_seen TEXT, undo TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL REFERENCES workspaces(id), name TEXT NOT NULL,
   role TEXT NOT NULL CHECK(role IN ('crm','sales','engineer','architect','vp','manager')), tower TEXT NOT NULL DEFAULT '',
   chat_id INTEGER, code TEXT UNIQUE, step TEXT, stage_id INTEGER,

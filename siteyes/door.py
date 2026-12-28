@@ -72,7 +72,7 @@ def add_pages(app, enter, too_many):
         wrong = ""
         if posted():
             email, pw = f("email").lower(), request.form.get("password", "")
-            if too_many("signup", 10, 3600): wrong = "Too many sign-ups from this network. Please try again in an hour."
+            if too_many("signup", 60, 3600): wrong = "Too many sign-ups from this network. Please try again in an hour."
             elif not f("name") or not f("project"): wrong = "Give your name and the project's name."
             elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 200: wrong = "Check the email address."
             elif wrong := problem(pw, email): pass
@@ -91,7 +91,7 @@ def add_pages(app, enter, too_many):
         wrong = ""
         if posted():
             email = f("email").lower()
-            if too_many("login", 20, 900) or too_many("login " + email, 8, 900): wrong = "Too many tries. Please wait 15 minutes."
+            if too_many("login", 60, 900) or too_many("login " + email, 8, 900): wrong = "Too many tries. Please wait 15 minutes."
             else:
                 p = db.row("SELECT * FROM people WHERE email=?", email)
                 if check_password_hash(p["pw"] if p else NOBODY, request.form.get("password", "")) and p:
