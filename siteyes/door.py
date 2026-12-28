@@ -3,7 +3,7 @@ import hashlib, hmac, os, re, secrets, sqlite3
 from flask import abort, g, redirect, request, session, send_file
 from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
-from . import backup, db, flow
+from . import backup, db, events, flow
 
 ROLES = {"engineer": "Site engineer", "architect": "Architect", "vp": "VP", "manager": "Project manager", "crm": "CRM team", "sales": "Sales"}
 WEB_ROLES = ("crm", "sales")
@@ -179,7 +179,7 @@ def add_pages(app, enter, too_many):
     @app.get("/privacy")
     def privacy():
         ai = "Engineers' short replies and the stage's history, but not photos or certificates, are sent to Anthropic's Claude to choose the next step." if os.environ.get("ANTHROPIC_API_KEY") else "Replies are read by fixed rules on our server. They are not sent to an AI company."
-        return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, Telegram chat numbers, stages, replies, site photos and certificates. Only people in your project can see them.</p><p>Messages to engineers, architects and VPs go through Telegram. {}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai))
+        return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, Telegram chat numbers, stages, replies, site photos and certificates. Only people in your project can see them.</p><p>Messages to engineers, architects and VPs go through Telegram. {}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>We count which steps projects reach, without names, notes or photos{}. A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai, ", and send those counts to PostHog" if os.environ.get("POSTHOG_KEY") else ""))
 
     @app.route("/admin", methods=["GET", "POST"])
     def admin():
@@ -193,6 +193,10 @@ def add_pages(app, enter, too_many):
         return page("Admin", Markup('<h1>Admin</h1>{}<form method="post">{}{}<button name="what" value="numbers">Show numbers</button><button class="quiet" name="what" value="backup">Download a full backup</button></form>').format(error(wrong), token(), field("Admin key", "key", "password", autocomplete="off")), 400 if wrong else 200)
 
 def report():
-    n = lambda sql: db.row("SELECT COUNT(*) n FROM " + sql)["n"]
-    table = [("Projects signed up", n("workspaces WHERE sample=0")), ("Sample projects now", n("workspaces WHERE sample=1")), ("Real stages", n("stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0"))]
-    return Markup("<h1>Numbers</h1><table>{}</table>").format(Markup("").join(Markup("<tr><th>{}</th><td>{}</td></tr>").format(k, v) for k, v in table))
+    """Where people stop, sample and real projects apart."""
+    out = Markup("<h1>Numbers</h1><p>Each number is how many projects reached that step. Sample use shows interest. Only real projects show that SiteYes works on site.</p>")
+    for title, sample in (("Real projects", False), ("Sample projects", True)):
+        steps = events.funnel(sample)
+        first = steps[0][1]
+        out += Markup("<h2>{}</h2><table>{}</table>").format(title, Markup("").join(Markup("<tr><th>{}</th><td>{}{}</td></tr>").format(k, v, f" ({v * 100 // first}%)" if first else "") for k, v in steps))
+    return out + Markup("<h2>The agent</h2><table>{}</table>").format(Markup("").join(Markup("<tr><th>{}</th><td>{}</td></tr>").format(k, v) for k, v in events.agent().items()))

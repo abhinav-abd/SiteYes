@@ -2,7 +2,7 @@
 import os, re, secrets, sqlite3, time
 from collections import defaultdict, deque
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
-from . import backup, db, door, flow, talk
+from . import backup, db, door, events, flow, talk
 from .flow import Refused
 
 SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
@@ -52,6 +52,7 @@ def new_sample():
     return db.row("SELECT * FROM workspaces WHERE id=?", ws)
 
 def state():
+    events.seen(g.ws)
     w, items = g.ws, []
     for s in db.rows("SELECT * FROM stages WHERE ws=? ORDER BY id", w["id"]):
         n, pics = floor_of(s["name"]), flow.photos(s)

@@ -5,7 +5,7 @@ import json, os, re
 from collections import Counter
 from datetime import date
 import requests
-from . import db, flow, rules, talk
+from . import db, events, flow, rules, talk
 
 ACTIONS = {
     "ask": "Ask the engineer for the one thing that is missing. Needs question.",
@@ -90,12 +90,14 @@ def decide(p, s, latest=""):
                 why = str(e) if isinstance(e, Unusable) else type(e).__name__
                 flow.log(s["ws"], s["id"], "SiteYes", "agent refused" if isinstance(e, Unusable) else "agent failed", why)
                 failed = True
+                events.track(s["ws"], "agent_failed", why="refused" if isinstance(e, Unusable) else type(e).__name__)
                 if attempt == 1 and isinstance(e, Unusable): messages = messages[:1] + [{"role": "user", "content": f"That was refused: {why}. Choose again."}]
                 if attempt == 1 and not allowed(s["ws"]): break
     by_ai = choice is not None
     if not by_ai: choice = rules.decide(photos, said, p["step"])
     if choice["action"] == "ask" and stuck(s["id"]):
         choice = {"action": "ask_crm", "question": f"The engineer's last reply was: {(said or 'only photos')[:200]}", "reason": "Three questions did not settle it, so a person should."}
+    choice["by"] = "ai" if by_ai else "rules"
     choice["fallback"] = failed and not by_ai
     return choice
 

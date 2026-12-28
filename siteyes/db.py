@@ -7,7 +7,7 @@ from pathlib import Path
 IST = timezone(timedelta(hours=5, minutes=30))
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspaces(id INTEGER PRIMARY KEY, name TEXT NOT NULL, sample INTEGER NOT NULL DEFAULT 0,
-  key TEXT UNIQUE NOT NULL, ai_calls INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+  key TEXT UNIQUE NOT NULL, ai_calls INTEGER NOT NULL DEFAULT 0, last_seen TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL REFERENCES workspaces(id), name TEXT NOT NULL,
   role TEXT NOT NULL CHECK(role IN ('crm','sales','engineer','architect','vp','manager')), tower TEXT NOT NULL DEFAULT '',
   chat_id INTEGER, code TEXT UNIQUE, step TEXT, stage_id INTEGER,
@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, 
   at TEXT NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, person_id INTEGER NOT NULL, stage_id INTEGER,
   mine INTEGER NOT NULL, text TEXT NOT NULL, photos INTEGER NOT NULL DEFAULT 0, tg_id INTEGER, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT NOT NULL, name TEXT NOT NULL, sample INTEGER NOT NULL, props TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS e1 ON events(name, sample);
 CREATE INDEX IF NOT EXISTS h1 ON history(stage_id); CREATE INDEX IF NOT EXISTS m1 ON messages(person_id);
 CREATE INDEX IF NOT EXISTS p1 ON people(chat_id);
 """

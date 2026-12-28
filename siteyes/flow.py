@@ -2,7 +2,7 @@
 Every change goes through act(), which checks who is asking and which step the stage is on."""
 import secrets
 from datetime import date
-from . import db
+from . import db, events
 
 PHOTOS_NEEDED = 4
 DAYS = {"engineer": 2, "architect": 1, "vp": 1, "crm": 1}   # time each person gets
@@ -30,6 +30,7 @@ RULES = {
 
 def new_workspace(name, sample=False):
     _, ws = db.run("INSERT INTO workspaces(name,sample,key,created_at) VALUES(?,?,?,?)", name, int(sample), secrets.token_urlsafe(16), db.stamp())
+    events.track(ws, "workspace_created")
     return ws
 
 def add_person(ws, name, role, tower=""):
@@ -162,4 +163,5 @@ def act(ws, sid, role, action, who=None, **data):
     if not changed:
         raise Refused("This stage has already moved on.")
     log(ws, sid, who or {"siteyes": "SiteYes", "crm": "CRM team", "vp": "VP"}.get(role, role.title()), action, detail)
+    for name in events.AFTER.get(action, ()): events.track(ws, name)
     return stage(ws, sid)

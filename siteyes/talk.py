@@ -2,7 +2,7 @@
 It does not know about Telegram: `send` is set by telegram.py, and the sample chat works without it."""
 import os
 from datetime import date
-from . import backup, db, flow
+from . import backup, db, events, flow
 from .flow import Refused, act, title
 
 send = None          # send(person, text, buttons, photos, file) -> message id, or None if it failed
@@ -70,6 +70,7 @@ def reply(p, s, text="", photos=(), file=None):
     if s["status"] != p["role"]:
         return tell(p, "Thank you, but this stage has already moved on.", s)
     if p["role"] == "engineer":
+        if text or not flow.photos(s): events.track(s["ws"], "engineer_replied")        # an album counts once
         room = 10 - len(flow.photos(s))
         for fid, name in list(photos)[:max(0, room)]:
             db.run("INSERT INTO photos(stage_id,round,file_id,name) VALUES(?,?,?,?)", s["id"], s["round"], fid, name)
@@ -122,6 +123,7 @@ def settle(p, sid, latest=""):
     s = db.row("SELECT * FROM stages WHERE id=?", sid)
     if not s or s["status"] != "engineer": return None
     choice = agent.decide(p, s, latest)
+    events.track(s["ws"], "agent_action", action=choice["action"], by=choice["by"])
     done = carry_out(p, s, choice)
     if choice.get("fallback"):
         db.run("UPDATE stages SET question=? WHERE id=?", "The AI was not available, so fixed rules handled the last reply. Please check it.", sid)

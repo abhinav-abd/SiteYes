@@ -99,7 +99,7 @@ def test_admin(app, monkeypatch):
     b = Browser(app); assert b.c.get("/admin").status_code == 404
     monkeypatch.setenv("ADMIN_KEY", "k" * 20)
     assert "not right" in b.form("/admin", key="guess", what="numbers").text
-    assert "Projects signed up" in b.form("/admin", key="k" * 20, what="numbers").text
+    assert "Reached ready for demand" in b.form("/admin", key="k" * 20, what="numbers").text
     assert b.form("/admin", key="k" * 20, what="backup").data[:2] == b"PK"
 
 def test_backup_can_be_restored(ws, sid):
