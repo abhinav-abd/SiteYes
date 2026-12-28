@@ -1,0 +1,182 @@
+[
+{
+"text": "ho gaya, kal cast hua",
+"photos": 4,
+"action": "pass_on",
+"days": -1
+},
+{
+"text": "Done. Slab cast today",
+"photos": 4,
+"action": "pass_on",
+"days": 0
+},
+{
+"text": "finished yesterday",
+"photos": 5,
+"action": "pass_on",
+"days": -1
+},
+{
+"text": "काल झाले",
+"photos": 4,
+"action": "pass_on",
+"days": -1
+},
+{
+"text": "aaj pura ho gaya sir",
+"photos": 4,
+"action": "pass_on",
+"days": 0
+},
+{
+"text": "kaam ho gaya 2 din pehle",
+"photos": 4,
+"action": "pass_on",
+"days": -2
+},
+{
+"text": "completed day before yesterday",
+"photos": 4,
+"action": "pass_on",
+"days": -2
+},
+{
+"text": "done today",
+"photos": 2,
+"action": "ask",
+"days": null
+},
+{
+"text": "ho gaya",
+"photos": 0,
+"action": "ask",
+"days": null
+},
+{
+"text": "complete ho gaya",
+"photos": 4,
+"action": "ask",
+"days": null
+},
+{
+"text": "",
+"photos": 4,
+"action": "ask",
+"days": null
+},
+{
+"text": "",
+"photos": 1,
+"action": "ask",
+"days": null
+},
+{
+"text": "ok sir",
+"photos": 0,
+"action": "ask",
+"days": null
+},
+{
+"text": "finished",
+"photos": 4,
+"action": "ask",
+"days": null
+},
+{
+"text": "kal tak ho jayega",
+"photos": 0,
+"action": "move_date",
+"days": 1
+},
+{
+"text": "udya hoil",
+"photos": 0,
+"action": "move_date",
+"days": 1
+},
+{
+"text": "will finish tomorrow",
+"photos": 0,
+"action": "move_date",
+"days": 1
+},
+{
+"text": "3 din aur lagenge",
+"photos": 0,
+"action": "move_date",
+"days": 3
+},
+{
+"text": "next week",
+"photos": 0,
+"action": "move_date",
+"days": 7
+},
+{
+"text": "not finished, 5 more days",
+"photos": 1,
+"action": "move_date",
+"days": 5
+},
+{
+"text": "parso tak complete ho jayega",
+"photos": 0,
+"action": "move_date",
+"days": 2
+},
+{
+"text": "कल हो जाएगा",
+"photos": 0,
+"action": "move_date",
+"days": 1
+},
+{
+"text": "abhi baki hai, do din lagenge",
+"photos": 2,
+"action": "move_date",
+"days": 2
+},
+{
+"text": "steel nahi aaya, kaam ruka hai",
+"photos": 0,
+"action": "alert_manager",
+"days": null
+},
+{
+"text": "work stopped, no cement",
+"photos": 0,
+"action": "alert_manager",
+"days": null
+},
+{
+"text": "labour nahi hai 3 din se",
+"photos": 0,
+"action": "alert_manager",
+"days": null
+},
+{
+"text": "waiting for material",
+"photos": 0,
+"action": "alert_manager",
+"days": null
+},
+{
+"text": "nahi hua abhi",
+"photos": 0,
+"action": "ask",
+"days": null
+},
+{
+"text": "50% done, baki hai",
+"photos": 3,
+"action": "ask",
+"days": null
+},
+{
+"text": "half slab done",
+"photos": 4,
+"action": "ask",
+"days": null
+}
+]

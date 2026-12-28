@@ -1,11 +1,11 @@
 """What SiteYes says to each person, and what it does with their replies.
 It does not know about Telegram: `send` is set by telegram.py, and the sample chat works without it."""
 import os
-from . import db, flow, rules
+from datetime import date
+from . import db, flow
 from .flow import Refused, act, title
 
 send = None          # send(person, text, buttons, photos, file) -> message id, or None if it failed
-decide = None        # set by the agent; without it the fixed rules are used
 
 def tell(p, text, s=None, buttons=(), photos=(), file=None):
     """Save the message and send it. Returns False if the person could not be reached."""
@@ -24,6 +24,8 @@ def handler(s):
     found = flow.people(s["ws"], s["status"], s["tower"]) if s["status"] in flow.WAITING else []
     return next((p for p in found if p["chat_id"]), found[0] if found else None)
 
+def by(s, start): return f"{start} by {db.nice(s['due'])}." if s["due"] >= db.today().isoformat() else f"{start} today."
+
 def announce(s, intro=""):
     """Tell the next person it is their turn. Records it when nobody can be reached."""
     p, name, photos = handler(s), title(s), flow.photos(s)
@@ -31,13 +33,13 @@ def announce(s, intro=""):
     if s["status"] == "engineer":
         back = f"Sent back: {s['sent_back']}\n" if s["sent_back"] else ""
         text = (f"{intro}{back}Is {name} finished?\nIf yes, send {flow.PHOTOS_NEEDED} photos and the date it finished: the whole floor, two close-ups and the "
-                f"building from outside.\nIf not, tell me when it will be.\nPlease reply by {db.nice(s['due'])}.")
+                f"building from outside.\nIf not, tell me when it will be.\n{by(s, 'Please reply')}")
         extra = {"buttons": (("Not finished", f"when:{s['id']}"), ("Blocked", f"why:{s['id']}"))}
     elif s["status"] == "architect":
-        text = (f"{intro}Can you certify {name}?\nFinished {db.nice(s['finished'])}.{money(s)}\nSend the signed certificate as a file or photo, with its number as the caption, by {db.nice(s['due'])}.")
+        text = (f"{intro}Can you certify {name}?\nFinished {db.nice(s['finished'])}.{money(s)}\nSend the signed certificate as a file or photo, with its number as the caption. {by(s, 'It is needed')}")
         extra = {"buttons": (("Send back", f"back:{s['id']}"),), "photos": photos}
     elif s["status"] == "vp":
-        text = f"{intro}Is {name} complete?\nFinished {db.nice(s['finished'])}. Architect certified it, {s['cert_no']}.{money(s)}\nPlease answer by {db.nice(s['due'])}."
+        text = f"{intro}Is {name} complete?\nFinished {db.nice(s['finished'])}. Architect certified it, {s['cert_no']}.{money(s)}\n{by(s, 'Please answer')}"
         extra = {"buttons": (("Yes, approve", f"yes:{s['id']}"), ("Send back", f"back:{s['id']}")), "photos": photos, "file": s["cert_file"]}
     elif s["status"] == "crm":
         text, extra = f"{intro}{name} is ready for demand.{money(s)} The photos, certificate and approval are in SiteYes.", {}
@@ -116,16 +118,17 @@ def settle(p, sid, latest=""):
     """After an engineer's photos and words are in, choose one next action and do it."""
     s = db.row("SELECT * FROM stages WHERE id=?", sid)
     if not s or s["status"] != "engineer": return None
-    choice = (decide or by_rules)(p, s, latest)
-    return carry_out(p, s, choice)
+    choice = agent.decide(p, s, latest)
+    done = carry_out(p, s, choice)
+    if choice.get("fallback"):
+        db.run("UPDATE stages SET question=? WHERE id=?", "The AI was not available, so fixed rules handled the last reply. Please check it.", sid)
+    return done
 
 def words(p, s, latest):
     """What the engineer said. Words from an earlier day are not reused, because "today" has moved on."""
     if latest: return latest
     old = db.rows("SELECT text, at FROM messages WHERE person_id=? AND stage_id=? AND mine=1 AND text<>'' ORDER BY id DESC LIMIT 1", p["id"], s["id"])
     return old[0]["text"] if old and s["note"] and old[0]["at"][:10] == db.today().isoformat() else ""
-
-def by_rules(p, s, latest): return rules.decide(len(flow.photos(s)), words(p, s, latest), p["step"])
 
 def carry_out(p, s, choice):
     """The only actions there are. act() refuses anything that is not allowed."""
@@ -167,6 +170,9 @@ def clock():
         if s["reminded"] != day:
             db.run("UPDATE stages SET reminded=? WHERE id=?", day, s["id"])
             if announce(s, "Reminder:" if s["due"] == day else f"Reminder, this was due {db.nice(s['due'])}:"): flow.log(s["ws"], s["id"], "SiteYes", "reminded", (handler(s) or {}).get("name", ""))
-        if s["due"] < day and s["alerted"] != s["due"]:
+        gone = (db.today() - date.fromisoformat(s["due"])).days
+        if gone > 0 and s["alerted"] != s["due"] and agent.late(s, gone) == "alert_manager":
             db.run("UPDATE stages SET alerted=? WHERE id=?", s["due"], s["id"])
             alert(s, f"{title(s)} is late with the {({'vp': 'VP'}).get(s['status'], s['status'])}. It was due {db.nice(s['due'])}.{money(s)}")
+
+from . import agent   # last, because the agent uses words() above
