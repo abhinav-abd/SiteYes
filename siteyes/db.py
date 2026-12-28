@@ -12,10 +12,10 @@ CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL RE
   role TEXT NOT NULL CHECK(role IN ('crm','sales','engineer','architect','vp','manager')), tower TEXT NOT NULL DEFAULT '',
   chat_id INTEGER, code TEXT UNIQUE, step TEXT, stage_id INTEGER);
 CREATE TABLE IF NOT EXISTS stages(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL REFERENCES workspaces(id), tower TEXT NOT NULL,
-  name TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, flats INTEGER NOT NULL DEFAULT 0, plan TEXT NOT NULL,
+  name TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, flats INTEGER NOT NULL DEFAULT 0, plan TEXT NOT NULL, ask_on TEXT NOT NULL,
   locked INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'planned', due TEXT, note TEXT, finished TEXT, cert_no TEXT,
   cert_file TEXT, approved_at TEXT, raised_at TEXT, blocked TEXT, sent_back TEXT, reminded TEXT, alerted TEXT, question TEXT,
-  round INTEGER NOT NULL DEFAULT 1);
+  called INTEGER NOT NULL DEFAULT 0, round INTEGER NOT NULL DEFAULT 1);
 CREATE UNIQUE INDEX IF NOT EXISTS one_stage ON stages(ws, lower(tower), lower(name));
 CREATE TABLE IF NOT EXISTS photos(id INTEGER PRIMARY KEY, stage_id INTEGER NOT NULL REFERENCES stages(id) ON DELETE CASCADE,
   round INTEGER NOT NULL, file_id TEXT, name TEXT);

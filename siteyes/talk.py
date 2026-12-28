@@ -7,12 +7,15 @@ from .flow import Refused, act, title
 
 send = None          # send(person, text, buttons, photos, file) -> message id, or None if it failed
 
+def sample(ws): return bool(db.row("SELECT sample FROM workspaces WHERE id=?", ws)["sample"])
+
 def tell(p, text, s=None, buttons=(), photos=(), file=None):
     """Save the message and send it. Returns False if the person could not be reached."""
-    tg_id = send(p, text, buttons, photos, file) if send and p["chat_id"] else None
+    live = send and not sample(p["ws"])
+    tg_id = send(p, text, buttons, photos, file) if live and p["chat_id"] else None
     db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,tg_id,at) VALUES(?,?,?,0,?,?,?,?)",
            p["ws"], p["id"], s and s["id"], text, len(photos), tg_id, db.stamp())
-    return bool(tg_id) or not send
+    return bool(tg_id) or not live
 
 def money(s):
     if not s["amount"]: return ""
@@ -45,7 +48,8 @@ def announce(s, intro=""):
         text, extra = f"{intro}{name} is ready for demand.{money(s)} The photos, certificate and approval are in SiteYes.", {}
     else:
         return True
-    if p and (p["chat_id"] or not send):
+    live = send and not sample(s["ws"])
+    if p and (p["chat_id"] or not live):
         if tell(p, text, s, **extra): return True
         why = f"{p['name']} could not be reached on Telegram"
     elif s["status"] == "crm": return True          # the CRM team sees it on the web page
@@ -56,7 +60,7 @@ def announce(s, intro=""):
 
 def alert(s, text):
     for p in flow.people(s["ws"], "manager") + flow.people(s["ws"], "crm"):
-        if p["chat_id"] or not send: tell(p, text, s)
+        if p["chat_id"] or not send or sample(s["ws"]): tell(p, text, s)
 
 def said(p, s, text, photos=0):
     db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,at) VALUES(?,?,?,1,?,?,?)", p["ws"], p["id"], s["id"], text[:1000], photos, db.stamp())
@@ -140,7 +144,7 @@ def carry_out(p, s, choice):
     elif kind == "move_date":
         s = act(ws, sid, "siteyes", "delay", plan=choice["date"])
         step(p, None)
-        tell(p, f"Noted: {db.nice(s['plan'])}. I will ask again before then.", s)
+        tell(p, f"Noted: {db.nice(s['plan'])}. I will ask you again on that day.", s)
     elif kind == "pass_on":
         s = act(ws, sid, "siteyes", "finish", finished=choice["date"])
         step(p, None)
@@ -163,7 +167,8 @@ def clock():
     """Safe to run as often as you like: asks, reminds and alerts at most once a day each."""
     day, hour = db.today().isoformat(), int(os.environ.get("REMINDER_HOUR", "9"))
     if db.now().hour < hour: return
-    for s in db.rows("SELECT s.* FROM stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0 AND s.status='planned' AND s.plan<=?", db.day(flow.ASK_BEFORE)):
+    flow.drop_old_samples()
+    for s in db.rows("SELECT s.* FROM stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0 AND s.status='planned' AND s.ask_on<=?", day):
         if s["locked"]: announce(act(s["ws"], s["id"], "siteyes", "ask"))
         else: act(s["ws"], s["id"], "siteyes", "remind_me")
     for s in db.rows("SELECT s.* FROM stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0 AND s.status IN ('engineer','architect','vp') AND s.due<=?", day):

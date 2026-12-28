@@ -123,3 +123,10 @@ def test_clock(tg, ws, sid, monkeypatch):
     db.run("UPDATE stages SET due=?, reminded=NULL WHERE id=?", db.day(-2), locked)
     talk.clock()
     assert "is late with the engineer" in tg.said(4)[-1], "the manager is told on the second day"
+
+def test_after_a_new_date_the_engineer_is_asked_on_that_day_only(tg, ws, sid, monkeypatch):
+    monkeypatch.setenv("REMINDER_HOUR", "0")
+    ask(ws, sid); tg.msg(1, "2 din aur lagenge"); talk.clock()
+    assert status(ws, sid) == "planned"
+    db.run("UPDATE stages SET ask_on=? WHERE id=?", db.day(0), sid); talk.clock()
+    assert status(ws, sid) == "engineer"
