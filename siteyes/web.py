@@ -42,13 +42,18 @@ def new_sample():
             for n in range(4): db.run("INSERT INTO photos(stage_id,round,file_id) VALUES(?,1,'sample')", sid)
         return sid
     d = db.day
-    seed("B", "7th floor slab", d(-1), 1.9, 18, True, status="crm", due=d(1), finished=d(-1), cert_no="AC-042", cert_file="sample")
+    ready = seed("B", "7th floor slab", d(-1), 1.9, 18, True, status="crm", due=d(1), finished=d(-1), cert_no="AC-042", cert_file="sample")
     seed("A", "9th floor slab", d(2), 2.1, 20)
-    seed("E", "4th floor slab", d(-1), 1.2, 16, status="manager", due=d(-1), quiet_since=d(-1) + " 09:00", alerted=db.stamp())
+    late = seed("E", "4th floor slab", d(-1), 1.2, 16, status="manager", due=d(-1), quiet_since=d(-1) + " 09:00", alerted=db.stamp())
     seed("B", "8th floor slab", d(22), 1.9, 18, locked=1)
-    seed("C", "1st floor slab", d(-13), .8, 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", raised_at=d(-9))
+    raised = seed("C", "1st floor slab", d(-13), .8, 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", raised_at=d(-9))
     db.run("DELETE FROM history WHERE ws=?", ws)
-    s = db.row("SELECT * FROM stages WHERE ws=? AND status='manager'", ws)
+    db.run("INSERT INTO delays(ws,stage_id,at,old,new,kind,words) VALUES(?,?,?,?,?,'drawings','Drawings came late from the architect')", ws, late, d(-9) + " 10:20", d(-8), d(-1))
+    for sid, steps in ((ready, ((-4, "11:00", "SiteYes", "ask", f"Reply by {db.nice(d(-3))}"), (-1, "17:40", "SiteYes", "finish", f"Finished {db.nice(d(-1))}"))),
+                       (raised, ((-16, "11:00", "SiteYes", "ask", f"Reply by {db.nice(d(-15))}"), (-13, "12:15", "SiteYes", "finish", f"Finished {db.nice(d(-14))}"), (-9, "10:05", "CRM team", "raise", ""))),
+                       (late, ((-9, "10:20", "SiteYes", "delay", f"New date {db.nice(d(-1))}"), (-1, "09:00", "SiteYes", "ask", f"Reply by {db.nice(d(0))}")))):
+        for n, at, who, what, detail in steps: db.run("INSERT INTO history(ws,stage_id,at,who,action,detail) VALUES(?,?,?,?,?,?)", ws, sid, f"{d(n)} {at}", who, what, detail)
+    s = flow.stage(ws, late)
     talk.announce(s)
     db.run("INSERT INTO history(ws,stage_id,at,who,action,detail) VALUES(?,?,?,'SiteYes','no reply','No reply from Dev for 1 day')", ws, s["id"], db.stamp())
     return db.row("SELECT * FROM workspaces WHERE id=?", ws)
@@ -58,10 +63,15 @@ def state(**more):
     w, items = g.ws, []
     for s in db.rows("SELECT * FROM stages WHERE ws=? ORDER BY id", w["id"]):
         n, pics, p = floor_of(s["name"]), flow.photos(s), talk.contact(s)
+        moves = db.rows("SELECT * FROM delays WHERE stage_id=? ORDER BY id", s["id"])
+        real = [m for m in moves if m["new"]]
+        logged = db.rows("SELECT * FROM calls WHERE stage_id=? ORDER BY id DESC LIMIT 10", s["id"])
         items.append({"id": s["id"], "t": s["tower"], "n": n or 1, "nf": not n, "m": flow.title(s), "amt": s["amount"], "flats": s["flats"], "plan": s["plan"], "askon": s["ask_on"], "lock": bool(s["locked"]),
                       "st": s["status"], "due": s["due"], "fin": s["finished"], "cert": s["cert_no"], "raised": s["raised_at"], "why": s["blocked"], "back": s["sent_back"],
                       "q": s["question"], "hascert": bool(s["cert_file"]), "alert": bool(s["alerted"]) and s["status"] == "manager", "since": s["quiet_since"], "pm": p and p["name"], "phone": p and p["phone"],
-                      "calls": db.rows("SELECT at,who,words,summary,voice FROM calls WHERE stage_id=? ORDER BY id DESC LIMIT 10", s["id"]), "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
+                      "done": s["done_on"], "certpdf": (s["cert_file"] or "").endswith(".pdf"),
+                      "moved": {"n": len(real), "old": real[-1]["old"], "new": real[-1]["new"], "kind": real[-1]["kind"], "words": real[-1]["words"]} if real else None, "whyask": bool(moves) and not moves[-1]["kind"] and s["status"] == "planned",
+                      "undo": calls.can_undo(s, logged[0] if logged else None), "calls": [{k: c[k] for k in ("at", "who", "words", "summary", "voice")} for c in logged], "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
                       "certurl": f"/cert/{s['id']}" if s["cert_file"] and s["cert_file"] != "sample" else None,
                       "log": db.rows("SELECT at,who,action,detail FROM history WHERE stage_id=? ORDER BY id DESC LIMIT 30", s["id"])[::-1]})
     chats = {}
@@ -71,7 +81,8 @@ def state(**more):
                 chats[p["role"]] = db.rows("SELECT mine,text,photos,stage_id stage FROM messages WHERE person_id=? ORDER BY id DESC LIMIT 40", p["id"])[::-1]
                 chats[p["role"] + "_step"] = p["step"]
     return jsonify(**more, today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "hear": calls.can_hear(), "pics": SAMPLE_PICS if w["sample"] else [],
-                       "missing": [] if w["sample"] else [r for r in CHAT_ROLES if not db.row("SELECT 1 FROM people WHERE ws=? AND role=? AND chat_id IS NOT NULL", w["id"], r)]})
+                       "told": bool(db.row("SELECT 1 FROM feedback WHERE ws=?", w["id"])), "why": db.rows("SELECT kind, COUNT(*) n FROM delays WHERE ws=? AND kind IS NOT NULL GROUP BY kind ORDER BY n DESC, kind", w["id"]),
+                       "todo": [] if w["sample"] or g.role != "crm" else door.todo(w["id"], g.person)})
 
 def create_app():
     db.init()
@@ -157,11 +168,28 @@ def create_app():
     @app.post("/api/call")
     def call():
         """What was said on a call: typed, or a recording that is turned into text and not kept."""
-        if g.role != "crm": raise Refused("Only the CRM team can do that.")
+        if g.role not in ("crm", "sales"): raise Refused("Only the CRM team and Sales can do that.")
         s, f = flow.stage(g.ws["id"], sid()), request.files.get("file")
         if f and too_many("voice", 10, 3600): raise Refused("Too many recordings this hour. Please type what was said.")
         words = calls.transcribe(f.read(), f.filename or "") if f else str(g.body.get("text") or "")
-        calls.log(s, "CRM team" if g.ws["sample"] else g.name, words, bool(f))
+        calls.log(s, me(), words, bool(f))
+        return state()
+
+    def me(): return {"sales": "Sales"}.get(g.role, "CRM team") if g.ws["sample"] else g.name
+
+    @app.post("/api/call/undo")
+    def call_undo():
+        if g.role not in ("crm", "sales"): raise Refused("Only the CRM team and Sales can do that.")
+        calls.undo(flow.stage(g.ws["id"], sid()), me())
+        return state()
+
+    @app.post("/api/feedback")
+    def feedback():
+        text = str(g.body.get("text") or "").strip()[:500]
+        if not text: raise Refused("Type a few words first.")
+        if too_many("feedback", 10, 3600): raise Refused("Thank you. We have your notes for now.")
+        db.run("INSERT INTO feedback(ws,sample,at,role,text) VALUES(?,?,?,?,?)", g.ws["id"], g.ws["sample"], db.stamp(), g.role, text)
+        events.track(g.ws["id"], "feedback_given")
         return state()
 
     @app.post("/api/stage")
@@ -210,6 +238,7 @@ def create_app():
     def reply():
         p, s = chatting()
         text, n = str(g.body.get("text") or "").strip()[:500], 4 if g.body.get("photos") else 0
+        if not n and not g.body.get("cert") and talk.reason(p, text): return state()
         talk.reply(p, s, text, [("sample", None)] * n, "sample" if g.body.get("cert") else None)
         talk.settle(p, s["id"], text)
         return state()

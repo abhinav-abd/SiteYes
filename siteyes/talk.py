@@ -27,15 +27,19 @@ def contact(s):
     found = flow.people(s["ws"], "manager", s["tower"])
     return next((p for p in found if p["chat_id"]), found[0] if found else None)
 
+def press(s, buttons): return [(t, f"{d}:{s['id']}") for t, d in buttons]
+
 def announce(s, intro=""):
     """Ask the project manager. Records it when he cannot be reached."""
     p = contact(s)
     when = f"Please reply by {db.nice(s['due'])}." if s["due"] and s["due"] >= db.today().isoformat() else "Please reply today."
-    text = (f"{intro + chr(10) if intro else ''}{'Sent back by the CRM team: ' + s['sent_back'] + chr(10) if s['sent_back'] else ''}Is {title(s)} finished?\n\nIf yes, send here:\n"
-            f"• {flow.PHOTOS_NEEDED} photos: the whole floor, two close-ups and the building from outside\n• the architect's certificate: a PDF, or a photo captioned certificate\n• the date it finished\n\n"
-            f"If not, tell me the new date and the reason.\n{when}")
+    start = (intro + "\n" if intro else "") + (f"Sent back by the CRM team: {s['sent_back']}\n" if s["sent_back"] else "")
+    if s["done_on"]:        # he already said it is finished, so ask only for what is left
+        question, buttons = rules.next_question(len(flow.photos(s)), s["cert_file"], s["done_on"])
+        text = f"{start}{title(s)}: {question}"
+    else: text, buttons = f"{start}Is {title(s)} finished?\n{when}", (("Finished", "fin"), ("Not finished", "when"), ("Blocked", "why"))
     if p and (p["chat_id"] or sample(s["ws"])):
-        if tell(p, text, s, (("Not finished", f"when:{s['id']}"), ("Blocked", f"why:{s['id']}"))): return True
+        if tell(p, text, s, press(s, buttons)): return True
         why = f"{p['name']} could not be reached on Telegram"
     else: why = f"{p['name']} has not joined Telegram yet" if p else "no project manager is added"
     db.run("UPDATE stages SET question=? WHERE id=?", f"Not delivered: {why}.", s["id"])
@@ -71,30 +75,66 @@ def step(p, value, sid=None):
     db.run("UPDATE people SET step=?, stage_id=COALESCE(?,stage_id) WHERE id=?", value, sid, p["id"])
     p["step"] = value
 
+REASONS = (("Material", "c-material"), ("Labour", "c-labour"), ("Drawings", "c-drawings"), ("Other", "c-other"))
+
 def tap(p, s, what):
-    if s["status"] != "manager" or p["role"] != "manager": return tell(p, "This stage has already moved on.", s)
-    if what in ("when", "why"):
-        db.run("UPDATE stages SET quiet_since=?, alerted=NULL WHERE id=?", db.stamp(), s["id"])
-        step(p, what, s["id"])
-        return tell(p, "When will it be finished? Type a date, like 2 Jan, and the reason." if what == "when" else "What is stopping the work?", s)
+    if p["role"] != "manager": return tell(p, "This stage has already moved on.", s)
+    if what in dict((d, t) for t, d in REASONS): return tap_reason(p, s, what[2:])
+    if s["status"] != "manager": return tell(p, "This stage has already moved on.", s)
+    db.run("UPDATE stages SET quiet_since=?, alerted=NULL WHERE id=?", db.stamp(), s["id"])
+    if what == "fin":
+        said(p, s, "Finished")
+        step(p, None, s["id"])
+        if s["done_on"]: return settle(p, s["id"])
+        return tell(p, rules.next_question(0, None, None)[0], s, press(s, rules.WHEN))
+    if what in ("d0", "d1"):
+        said(p, s, "Today" if what == "d0" else "Yesterday")
+        events.track(s["ws"], "manager_replied")
+        db.run("UPDATE stages SET done_on=? WHERE id=?", db.day(0 if what == "d0" else -1), s["id"])
+        step(p, None, s["id"])
+        return settle(p, s["id"])
+    if what == "when":
+        step(p, "when", s["id"])
+        return tell(p, "What is the new date? Type it, like 2 Jan.", s)
+    if what == "why":
+        step(p, "why", s["id"])
+        return tell(p, "What is stopping the work? Tap one, or type it.", s, press(s, REASONS))
+
+def tap_reason(p, s, kind):
+    last = flow.last_delay(s["id"])
+    if s["status"] == "manager":
+        if kind == "other": return tell(p, "Please type what is stopping the work.", s)
+        said(p, s, kind.title())
+        events.track(s["ws"], "manager_replied")
+        return carry_out(p, s, {"action": "blocked", "why": kind.title(), "reason": "The project manager tapped the reason."})
+    if s["status"] not in ("planned", "blocked", "draft") or not last: return tell(p, "This stage has already moved on.", s)
+    said(p, s, kind.title())
+    db.run("UPDATE delays SET kind=? WHERE id=?", kind, last["id"])
+    step(p, "cause" if kind == "other" else None, s["id"])
+    return tell(p, "Please type the reason in one line." if kind == "other" else f"Noted: {kind}. Thank you.", s)
+
+def reason(p, text):
+    """He types why the date moved, after we asked. Returns True when the message was that, and nothing else."""
+    if p["step"] != "cause" or not text: return False
+    s, last = db.row("SELECT * FROM stages WHERE id=?", p["stage_id"]), flow.last_delay(p["stage_id"])
+    step(p, None)
+    if not s or not last or s["status"] != "planned" or rules.read(text)[1] or not flow.cause(text) and len(text) < 8: return False
+    said(p, s, text)
+    db.run("UPDATE delays SET kind=?, words=? WHERE id=?", flow.cause(text) or "other", text[:200], last["id"])
+    tell(p, "Noted. Thank you.", s)
+    return True
 
 def settle(p, sid, latest=""):
     """After his photos, files and words are in, choose one next action and do it."""
     s = db.row("SELECT * FROM stages WHERE id=?", sid)
     if not s or s["status"] != "manager": return None
     choice = agent.decide(p, s, latest)
+    if choice["action"] == "move_date": choice["words"] = latest
     events.track(s["ws"], "agent_action", action=choice["action"], by=choice["by"])
     done = carry_out(p, s, choice)
     if choice.get("fallback"):
         db.run("UPDATE stages SET question=? WHERE id=?", "The AI was not available, so fixed rules handled the last reply. Please check it.", sid)
     return done
-
-def words(p, s, latest):
-    """What he said. When the latest message says nothing about the work (a certificate's caption, or "ok"),
-    use what he said earlier today. Never an earlier day, because "today" has moved on."""
-    if rules.read(latest)[0] or not s["note"]: return latest
-    old = db.rows("SELECT text FROM messages WHERE person_id=? AND stage_id=? AND mine=1 AND text<>'' AND at>=? ORDER BY id DESC LIMIT 20", p["id"], s["id"], db.today().isoformat())
-    return next((m["text"] for m in old if m["text"] in s["note"] and rules.read(m["text"])[0]), latest)
 
 def carry_out(p, s, choice):
     """The only actions there are. act() refuses anything that is not allowed."""
@@ -102,12 +142,19 @@ def carry_out(p, s, choice):
     ws, sid = s["ws"], s["id"]
     flow.log(ws, sid, "SiteYes", "chose: " + kind.replace("_", " "), why)
     if kind == "ask":
-        tell(p, choice["question"], s)
+        if choice.get("date"): db.run("UPDATE stages SET done_on=? WHERE id=?", choice["date"], sid)
+        s = flow.stage(ws, sid)
+        db.run("UPDATE stages SET ask_key=? WHERE id=?", f"{agent.asked(s) + 1}:{agent.progress(s)}", sid)
+        if s["done_on"] and len(flow.photos(s)) >= flow.PHOTOS_NEEDED and not s["cert_file"]: step(p, "cert", sid)       # the next picture is the certificate
+        elif p["step"] == "cert": step(p, None)
+        tell(p, choice["question"], s, press(s, choice.get("buttons") or ()))
     elif kind == "move_date":
-        s = act(ws, sid, "siteyes", "delay", plan=choice["date"])
-        step(p, None)
-        alert(s, f"{title(s)} is delayed. New date {db.nice(s['plan'])}. {why}")
-        tell(p, f"Noted: new date {db.nice(s['plan'])}. The CRM team can see it. I will ask you again on that day.", s)
+        old, words = s["plan"], choice.get("why") or choice.get("words") or ""
+        known = flow.cause(words) or ("other" if choice.get("why") else None)      # "5 days more" is not a reason
+        s = act(ws, sid, "siteyes", "delay", plan=choice["date"], words=words if known else "", kind=known)
+        step(p, None if known else "cause", sid)
+        alert(s, f"{title(s)} is delayed. Was {db.nice(old)}, now {db.nice(s['plan'])}.{f' {words}' if known else ''}")
+        tell(p, f"Noted: new date {db.nice(s['plan'])}. The CRM team can see it, and I will ask you again on that day." + ("" if known else "\nWhat is the reason?"), s, () if known else press(s, REASONS))
     elif kind == "ready":
         s = act(ws, sid, "siteyes", "finish", finished=choice["date"])
         step(p, None)
@@ -119,7 +166,7 @@ def carry_out(p, s, choice):
         alert(s, f"{title(s)} is blocked: {s['blocked']}.{money(s)}")
         tell(p, "Told the CRM team. When you have a new date, type it here.", s)
     elif kind == "ask_crm":
-        db.run("UPDATE stages SET question=? WHERE id=?", choice["question"][:300], sid)
+        db.run("UPDATE stages SET question=?, ask_key=NULL WHERE id=?", choice["question"][:300], sid)
         alert(s, f"{title(s)}: SiteYes is not sure what to do. {choice['question']}")
         tell(p, "Thank you. The CRM team will check this with you.", s)
     else:
@@ -132,6 +179,7 @@ def clock():
     if db.now().hour < hour: return
     flow.drop_old_samples()
     backup.daily()
+    flow.sweep()
     real = "SELECT s.* FROM stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0 AND "
     for s in db.rows(real + "s.status='planned' AND s.ask_on<=?", day) + db.rows(real + "s.status='manager'"):
         try: daily(s, day)

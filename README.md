@@ -2,7 +2,7 @@
 
 Gets a finished construction floor ready for a payment demand: four site photos, the architect's certificate and the finish date, handed to the CRM team. SiteYes asks one person, the project manager, on Telegram. The CRM team and Sales use the website.
 
-No reply for 24 hours: the CRM team is told to call. After the call they type or say what they heard, and the agent writes a summary and updates the stage.
+No reply for 24 hours: the CRM team is told to call. After the call they type or say what they heard, and the agent writes a summary and updates the stage. Any call note can be undone until something else happens on the stage.
 
 ## Run it on your computer
 1. `pip install -r requirements.txt`

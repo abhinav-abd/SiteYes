@@ -15,7 +15,7 @@ DEVA = {"हो गया": " ho gaya ", "झाले": " zale ", "झालं
         "दिन": " din ", "दिवस": " divas ", "बंद": " band ", "सीमेंट": " cement ", "स्टील": " steel ", "ड्रॉइंग": " drawing ", "मटेरियल": " material ", "लेबर": " labour ", "देरी": " delay ", "डिले": " delay ", "हफ्ते": " hafte ", "हफ्ता": " hafta ", "एक ": " ek ", "रुका": " ruka ", "बाकी": " baki "}
 
 NOT = r"\b(not|nahi|nahin|nai|nahiye|n't|isn'?t|baki|baaki|pending|incomplete|adhura|half|remaining|abhi tak)\b"
-BLOCK = r"\b(block(ed)?|stuck|stopped|ruka|ruk gaya|band|shortage|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike|(drawings?|material|labou?r|steel|cement|approval) (ka |ki |ke )?(problem|issue|late|pending|not|nahi|nahin|delay(ed)?|baki)|(problem|issue) (hai|with|of))\b"
+BLOCK = r"\b(block(ed)?|stuck|stopped|ruka|ruk gaya|band|shortage|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike|(drawings?|material|labou?r|steel|cement|approval) (abhi |ka |ki |ke )?(problem|issue|late|pending|not|nahi|nahin|delay(ed)?|baki)|(problem|issue) (hai|with|of))\b"
 LENGTH = r"\b(\d+|ek|do|don|teen|tin|char|one|two|three|four) ?(day|din|divas|week|haft)"
 LATE = r"\b(delay(ed)?|late|postponed?|extend(ed)?|shift(ed)?|deri|ushir)\b"
 DONE = r"\b(done|finished|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho chuka|zal[ea]|jhal[ea]|zhal[ea]|pura|poora|cast hua|cast (yesterday|today|on)|casted|over|khatam|ready)\b"
@@ -99,18 +99,29 @@ def number(text):
 
 def missing(photos, cert):
     left = PHOTOS_NEEDED - photos
-    need = ([f"{left} more photo{'s' if left > 1 else ''}" if photos else f"{PHOTOS_NEEDED} photos"] if left > 0 else []) + ([] if cert else ["the architect's certificate (a PDF, or a photo with the word certificate as its caption)"])
+    need = ([f"{left} more photo{'s' if left > 1 else ''}" if photos else f"{PHOTOS_NEEDED} photos"] if left > 0 else []) + ([] if cert else ["the architect's certificate"])
     return " and ".join(need)
 
-def decide(photos, cert, text, hint=None):
-    """One action, in the same shape the agent uses."""
+WHEN = (("Today", "d0"), ("Yesterday", "d1"))
+
+def next_question(photos, cert, done):
+    """One thing at a time: the date, the photos, then the certificate. Returns (question, buttons)."""
+    if not done: return "When did the work finish? Tap one, or type the date.", WHEN
+    if photos == 0: return f"Please send {PHOTOS_NEEDED} photos: the whole floor, two close-ups and the building from outside.", ()
+    if photos < PHOTOS_NEEDED: return f"I have {photos} of {PHOTOS_NEEDED} photos. Please send {PHOTOS_NEEDED - photos} more.", ()
+    return "Got the photos. Last thing: send the architect's certificate, as a PDF or a photo.", ()
+
+def decide(photos, cert, text, hint=None, done=None):
+    """One action, in the same shape the agent uses. done is the finish date he already gave."""
     kind, when = read(text, hint)
     if kind == "blocked": return {"action": "blocked", "why": text.strip()[:200], "reason": "The project manager says the work is blocked."}
     if kind == "later":
         if when: return {"action": "move_date", "date": when.isoformat(), "reason": f"The project manager gave a new date, {db.nice(when.isoformat())}."}
         return {"action": "ask", "question": "When will it be finished? Type a date, like 2 Jan.", "reason": "The work is not finished and no new date was given."}
+    if kind == "finished" and when: done = when.isoformat()
     need = missing(photos, cert)
-    if need and (photos or cert or kind == "finished"): return {"action": "ask", "question": f"Thank you. I still need {need}.", "reason": f"Missing: {need}."}
-    if not need and kind == "finished" and when: return {"action": "ready", "date": when.isoformat(), "reason": "Photos, certificate and finish date are in."}
-    if not need: return {"action": "ask", "question": "Got the photos and the certificate. On which date did the work finish?", "reason": "The finish date is missing."}
-    return {"action": "ask", "question": f"Is it finished? If yes, send {need}, and the date it finished. If not, tell me the new date.", "reason": "The reply was not clear."}
+    if done and not need: return {"action": "ready", "date": done, "reason": "Photos, certificate and finish date are in."}
+    if done or photos or cert or kind == "finished":
+        question, buttons = next_question(photos, cert, done)
+        return {"action": "ask", "question": question, "buttons": buttons, "date": done or "", "reason": f"Missing: {need if done else 'the finish date'}."}
+    return {"action": "ask", "question": "Is it finished? Tap one, or type the new date.", "buttons": (("Finished", "fin"), ("Not finished", "when"), ("Blocked", "why")), "reason": "The reply was not clear."}

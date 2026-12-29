@@ -68,10 +68,18 @@ def test_invites_and_roles(app, asha):
     assert s.c.get("/api/state").json["me"]["role"] == "sales"
     assert s.c.get("/people").status_code == 403
     sid = asha.api("stage", tower="B", name="7th floor slab", plan=db.day(1)).json["items"][0]["id"]
-    for path, body in (("act", {"stage": sid, "action": "ask", "as": "crm"}), ("call", {"stage": sid, "text": "x", "as": "crm"}), ("stage", {"tower": "C", "name": "x", "plan": db.day(1), "as": "crm"}), ("tap", {"stage": sid, "what": "when", "as": "manager"}), ("reply", {"stage": sid, "text": "x", "as": "manager"})):
+    for path, body in (("act", {"stage": sid, "action": "ask", "as": "crm"}), ("stage", {"tower": "C", "name": "x", "plan": db.day(1), "as": "crm"}), ("tap", {"stage": sid, "what": "when", "as": "manager"}), ("reply", {"stage": sid, "text": "x", "as": "manager"})):
         assert s.api(path, **body).status_code == 409
     who = db.row("SELECT id FROM people WHERE name='Sunny'")["id"]
     asha.form("/people", what="link", id=who); assert s.c.get("/api/state").status_code == 401, "a new link logs the old one out"
+
+def test_setup_list_shrinks_as_things_are_done(app, asha):
+    todo = lambda: [t for t, _ in asha.c.get("/api/state").json["me"]["todo"]]
+    assert "Add your project manager" in todo()[0] and "alerts" in todo()[1]
+    assert "phone number" in asha.form("/people", what="add", name="Dev", role="manager").text
+    asha.form("/people", what="add", name="Dev", role="manager", phone="98200 11111")
+    assert "Send Dev the Telegram link" in todo()[0] and "wa.me" in asha.c.get("/people").text
+    db.run("UPDATE people SET chat_id=id"); assert todo() == [] and "Setup is done" in asha.c.get("/people").text
 
 def test_projects_cannot_see_each_other(app, asha):
     sid = asha.api("stage", tower="B", name="7th floor slab", plan=db.day(1)).json["items"][0]["id"]
@@ -86,7 +94,7 @@ def test_projects_cannot_see_each_other(app, asha):
     eve.form("/people", what="remove", id=boss); assert db.row("SELECT 1 FROM people WHERE id=?", boss)
 
 def test_names_cannot_inject_html(app, asha):
-    asha.form("/people", what="add", name="<script>x</script>", role="manager")
+    asha.form("/people", what="add", name="<script>x</script>", role="manager", phone="9820011111")
     assert "<script>x" not in asha.c.get("/people").text
 
 def test_password_change_and_delete(app, asha):

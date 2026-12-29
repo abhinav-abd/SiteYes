@@ -7,7 +7,7 @@ from .flow import Refused, act, title
 
 AUDIO = {"ogg", "oga", "mp3", "m4a", "mp4", "wav", "webm", "aac", "flac", "opus", "amr", "3gp"}
 OPEN = ("planned", "draft", "manager", "blocked")
-ACTIONS = {"move_date": "He gave a new finish date. Needs date.", "blocked": "Something is stopping the work and there is no new date. Needs why.",
+ACTIONS = {"move_date": "He gave a new finish date. Needs date, and why: his reason, if he gave one.", "blocked": "Something is stopping the work and there is no new date. Needs why.",
            "will_send": "He says the work is finished, or will send photos or the certificate.", "none": "Nothing on the stage changes."}
 SYSTEM = f"""A person from a builder's CRM team called the project manager about one construction stage. You get their notes, or a transcript that may be in Hindi, Marathi or English with mistakes.
 Call log_call once. summary: at most 2 short plain English sentences with only what was said: status, date, reason, who does what next. Never add or guess anything.
@@ -56,21 +56,44 @@ def understand(s, words):
             events.track(s["ws"], "agent_failed", why="refused" if isinstance(e, agent.Unusable) else type(e).__name__)
     return by_rules(s, words), "rules"
 
+KEPT = ("status", "plan", "ask_on", "due", "locked", "blocked", "question", "note", "finished", "cert_no", "cert_file", "sent_back", "quiet_since", "alerted", "reminded", "done_on", "ask_key", "round")
+def picture(s): return {k: s[k] for k in KEPT}
+
+def last(sid): return db.row("SELECT * FROM calls WHERE stage_id=? ORDER BY id DESC LIMIT 1", sid)
+
+def can_undo(s, c):
+    """Only while nothing else has happened on the stage since the call."""
+    return bool(c and c["undo"]) and json.loads(c["undo"])["now"] == picture(s)
+
+def undo(s, who):
+    c = last(s["id"])
+    if not can_undo(s, c): raise Refused("This stage has changed since that call, so it cannot be undone.")
+    old = json.loads(c["undo"])
+    db.run(f"UPDATE stages SET {','.join(k + '=?' for k in KEPT)} WHERE id=?", *old["was"].values(), s["id"])
+    db.run("DELETE FROM delays WHERE stage_id=? AND id>?", s["id"], old["delay"])
+    db.run("DELETE FROM calls WHERE id=?", c["id"])
+    flow.log(s["ws"], s["id"], who, "call undone", c["summary"])
+    s, p = flow.stage(s["ws"], s["id"]), talk.contact(s)
+    if p: talk.tell(p, f"{who} took back the note about {title(s)}. The planned date is {db.nice(s['plan'])}.", s)
+    return s
+
 def log(s, who, words, voice=False):
     """Save the call, update the stage and tell the project manager what was noted. Returns (stage, summary)."""
     words = (words or "").strip()[:8000]
     if not words: raise Refused("Type what was said on the call.")
     if s["status"] not in OPEN: raise Refused("This stage has already moved on.")
     c, by = understand(s, words)
-    ws, sid = s["ws"], s["id"]
-    db.run("INSERT INTO calls(ws,stage_id,at,who,words,summary,voice) VALUES(?,?,?,?,?,?,?)", ws, sid, db.stamp(), who, words, c["summary"], int(voice))
+    ws, sid, was, delay = s["ws"], s["id"], picture(s), (flow.last_delay(s["id"]) or {"id": 0})["id"]
+    _, call = db.run("INSERT INTO calls(ws,stage_id,at,who,words,summary,voice) VALUES(?,?,?,?,?,?,?)", ws, sid, db.stamp(), who, words, c["summary"], int(voice))
     flow.log(ws, sid, who, "call", c["summary"])
     events.track(ws, "call_logged", action=c["action"], by=by)
-    if c["action"] == "move_date": s = act(ws, sid, "siteyes", "delay", plan=c["date"])
-    elif c["action"] == "blocked": s = act(ws, sid, "siteyes", "block", why=c["why"])
+    known = flow.cause(words) or ("other" if by == "ai" and c["why"] else None)
+    if c["action"] == "move_date": s = act(ws, sid, "siteyes", "delay", plan=c["date"], words=c["why"] if known else "", kind=known)
+    elif c["action"] == "blocked": s = act(ws, sid, "siteyes", "block", why=c["why"], kind=flow.cause(words))
     else:       # he has been spoken to, so give him another day
         db.run("UPDATE stages SET quiet_since=?, alerted=NULL, due=? WHERE id=? AND status='manager'", db.stamp(), db.day(flow.DAYS["manager"]), sid)
         s = flow.stage(ws, sid)
+    db.run("UPDATE calls SET undo=? WHERE id=?", json.dumps({"was": was, "now": picture(s), "delay": delay}), call)
     p = talk.contact(s)
     if p:
         need = rules.missing(len(flow.photos(s)), s["cert_file"]) if c["action"] == "will_send" and s["status"] == "manager" else ""

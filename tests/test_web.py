@@ -38,7 +38,7 @@ def test_visitor_takes_a_sample_stage_to_ready_for_demand(v):
 
 def test_a_call_is_logged_on_the_website(v, monkeypatch):
     four = v.item(v.first, "4th floor"); assert four["alert"] and four["pm"] == "Dev"
-    assert v.post("call", stage=four["id"], text="x", **{"as": "sales"}).status_code == 409 and v.post("call", stage=four["id"], text=" ").status_code == 409
+    assert v.post("call", stage=four["id"], text="x", **{"as": "manager"}).status_code == 409 and v.post("call", stage=four["id"], text=" ").status_code == 409
     got = v.item(v.ok("call", stage=four["id"], text="material late, 3 more days"), "4th")
     assert got["st"] == "planned" and got["plan"] == db.day(3) and got["calls"][0]["summary"] and not got["alert"]
     send = lambda name: v.c.post("/api/call", data={"stage": four["id"], "file": (io.BytesIO(b"sound"), name)}, headers={"X-SiteYes": "1"})
@@ -54,6 +54,29 @@ def test_a_call_is_logged_on_the_website(v, monkeypatch):
     assert not list((db.folder() / "photos").iterdir()), "the recording is not kept"
     def down(*a, **k): raise calls.requests.ConnectionError()
     monkeypatch.setattr(calls.requests, "post", down); assert "could not turn" in send("a.m4a").json["error"]
+
+def test_sales_can_log_a_call_and_undo_it(v):
+    four = v.item(v.first, "4th floor"); sales = {"as": "sales"}; assert four["moved"]["kind"] == "drawings" and four["log"]
+    got = v.item(v.ok("call", stage=four["id"], text="labour short, 3 more days", **sales), "4th")
+    assert got["undo"] and got["moved"]["n"] == 2 and got["calls"][0]["who"] == "Sales"
+    back = v.item(v.ok("call/undo", stage=four["id"], **sales), "4th")
+    assert back["alert"] and back["plan"] == four["plan"] and back["moved"] == four["moved"] and not back["calls"]
+    assert v.post("call/undo", stage=four["id"], **sales).status_code == 409
+    assert v.post("act", stage=four["id"], action="ask", **sales).status_code == 409
+
+def test_feedback_is_kept_after_a_sample_is_deleted(v):
+    assert not v.first["me"]["told"] and v.post("feedback", text=" ").status_code == 409
+    assert v.ok("feedback", text="Show buyer names")["me"]["told"]
+    db.run("UPDATE workspaces SET created_at='2020-01-01'"); flow.drop_old_samples()
+    assert db.row("SELECT ws, text FROM feedback") == {"ws": None, "text": "Show buyer names"}
+
+def test_unused_files_are_swept_after_a_day(ws, sid):
+    import os
+    folder = db.folder() / "photos"
+    for n in ("old.jpg", "new.jpg", "used.jpg"): (folder / n).write_bytes(b"x")
+    db.run("INSERT INTO photos(stage_id,round,file_id,name) VALUES(?,1,'f','used.jpg')", sid)
+    for n in ("old.jpg", "used.jpg"): os.utime(folder / n, (1, 1))
+    flow.sweep(); assert sorted(f.name for f in folder.iterdir()) == ["new.jpg", "used.jpg"]
 
 def test_ai_summary_is_used_checked_and_falls_back(v, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake"); sid = v.item(v.first, "4th floor")["id"]; seen = []
