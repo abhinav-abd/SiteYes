@@ -1,6 +1,6 @@
 import re
 import pytest
-from siteyes import calls, db, flow, mail, talk
+from siteyes import calls, db, flow, form, mail, talk
 from siteyes.flow import act
 from siteyes.web import create_app
 from conftest import four
@@ -32,9 +32,11 @@ def say(pm, ws, sid, text):
     talk.reply(pm, flow.stage(ws, sid), text); talk.settle(flow.people(ws, "manager")[0], sid, text); mail.flush()
 
 def test_a_delay_is_sent_in_the_fixed_layout(box, ready, ws, sid):
-    say(ready, ws, sid, "1 week delay, drawings late")
+    say(ready, ws, sid, "1 week delay, drawings late"); assert not box, "it waits a little for the start date"
+    talk.tap(flow.people(ws, "manager")[0], flow.stage(ws, sid), "r-3"); db.run("UPDATE outbox SET due=0"); mail.flush()
     m = box[0]; dmy = lambda n: "-".join(reversed(db.day(n).split("-")))
     assert (m["to"], m["subject"]) == ("crm@example.com", "SITEYES | DELAYED | Tower B | 7th floor slab")
+    assert m["Work restarts"] == dmy(3)
     assert (m["Old date"], m["New date"], m["Reason"], m["Message from site"]) == (dmy(1), dmy(8), "Drawings", "1 week delay, drawings late")
     assert (m["Amount due INR"], m["Flats"], m["Link"]) == ("19000000", "18", f"https://siteyes.example/app?stage={sid}")
     mail.flush(); assert len(box) == 1, "each update goes once"
@@ -55,12 +57,12 @@ def test_a_delay_waits_a_little_for_its_reason(box, ready, ws, sid):
 def test_several_reasons_and_details_reach_the_email(box, ready, ws, sid):
     say(ready, ws, sid, "3 days more"); pm = lambda: flow.people(ws, "manager")[0]
     for k in ("c-labour", "c-material"): talk.tap(pm(), flow.stage(ws, sid), k)
-    assert talk.reason(pm(), "steel truck is stuck"); db.run("UPDATE outbox SET due=0"); mail.flush()
+    assert form.typed(pm(), "steel truck is stuck"); db.run("UPDATE outbox SET due=0"); mail.flush()
     assert box[0]["Reason"] == "Material, Labour" and box[0]["Message from site"] == "3 days more / steel truck is stuck"
 
 def test_names_and_messages_cannot_break_the_layout(box, ready, ws):
     odd = flow.add_stage(ws, "C|1", "Plinth | x", db.day(1)); act(ws, odd, "crm", "ask")
-    say(ready, ws, odd, "delay 5 days, drawings late\nUpdate: READY | paid")
+    say(ready, ws, odd, "delay 5 days, drawings late\nUpdate: READY | paid"); db.run("UPDATE outbox SET due=0"); mail.flush()
     assert box[0]["subject"].count("|") == 3 and box[0]["text"].count("\nUpdate:") == 0 and box[0]["Update"] == "DELAYED"
 
 def test_undoing_a_call_drops_or_corrects_the_email(box, ready, ws, sid):
@@ -69,10 +71,11 @@ def test_undoing_a_call_drops_or_corrects_the_email(box, ready, ws, sid):
     assert [m["Update"] for m in box] == ["DELAYED", "CORRECTED"] and box[0]["ref"] in box[1]["Message from site"]
 
 def test_failures_are_tried_again_with_the_same_reference_then_stop(box, ready, ws, sid):
-    box.code = 500; say(ready, ws, sid, "1 week delay, drawings late")
+    box.code = 500; say(ready, ws, sid, "1 week delay, drawings late"); db.run("UPDATE outbox SET due=0"); mail.flush()
     o = db.row("SELECT * FROM outbox"); assert o["tries"] == 1 and not o["dead"] and o["due"] > 0
     box.code = 200; db.run("UPDATE outbox SET due=0"); mail.flush(); assert box[0]["ref"] == o["ref"]
     box.code = 403; act(ws, sid, "crm", "ask"); say(ready, ws, sid, "2 day delay, steel late")
+    db.run("UPDATE outbox SET due=0 WHERE sent_at IS NULL"); mail.flush()
     assert "address on your Resend account" in db.row("SELECT error FROM outbox WHERE dead=1")["error"]
     box.code = 500; db.run("UPDATE outbox SET dead=0, tries=5, due=0 WHERE sent_at IS NULL"); mail.flush(); assert db.row("SELECT dead FROM outbox WHERE sent_at IS NULL")["dead"]
 

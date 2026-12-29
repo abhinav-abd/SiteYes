@@ -92,7 +92,7 @@ def test_he_can_tick_several_reasons_and_add_details(tg, ws, sid):
     assert flow.last_delay(sid)["kind"] == "material,labour", "a second tap takes the tick off"
     marks = [d for m, d in tg.out if m == "editMessageReplyMarkup"]
     assert [b["text"] for row in marks[-1]["reply_markup"]["inline_keyboard"] for b in row] == ["✓ Material", "✓ Labour", "Drawings", "Other", "Done"]
-    tg.tap(1, f"c-done:{sid}"); assert "material, labour" in tg.said(1)[-1] and "Material, Labour" in tg.said(5)[-1]
+    tg.tap(1, f"c-done:{sid}"); assert "When will work start again" in tg.said(1)[-1] and "Material, Labour" in tg.said(5)[-1]
     post = "Steel truck stuck at the plant since Friday. Vendor says it comes on 3 Jan. Only 6 of 14 workers came this week."
     tg.msg(1, post); tg.msg(1, "consultant also changed two drawings")
     d = flow.last_delay(sid); assert d["kind"] == "material,labour,drawings" and post in d["words"] and "consultant" in d["words"]
@@ -123,7 +123,7 @@ def test_a_corrected_date_keeps_the_reasons_and_does_not_start_again(tg, ws, sid
 
 def test_only_a_resume_date_asks_for_the_finish(tg, ws, sid):
     ask(ws, sid); tg.msg(1, "3 days more, labour short"); tg.msg(1, f"work will resume on {db.nice(db.day(7))}")
-    assert flow.stage(ws, sid)["plan"] == db.day(3) and "When will the work finish" in tg.said(1)[-1]
+    assert flow.stage(ws, sid)["plan"] == db.day(3) and "When will it finish" in tg.said(1)[-1]
     tg.msg(1, db.nice(db.day(9))); assert flow.stage(ws, sid)["plan"] == db.day(9) and flow.last_delay(sid)["kind"] == "labour"
 
 def test_the_conversation_stays_on_its_stage_unless_he_names_another_or_stops(tg, ws, sid):
@@ -135,6 +135,40 @@ def test_the_conversation_stays_on_its_stage_unless_he_names_another_or_stops(tg
 def test_a_later_delay_is_a_new_one(tg, ws, sid):
     ask(ws, sid); tg.msg(1, "3 days more, labour short"); db.run("UPDATE delays SET at='2020-01-01 09:00'")
     tg.msg(1, "5 days more"); assert len(db.rows("SELECT * FROM delays")) == 2 and "What is the reason" in tg.said(1)[-1]
+
+def test_a_delay_is_asked_one_question_at_a_time(tg, ws, sid):
+    ask(ws, sid); was = flow.stage(ws, sid)["plan"]; tg.tap(1, f"when:{sid}"); assert "What is the reason" in tg.said(1)[-1] and status(ws, sid) == "manager"
+    tg.tap(1, f"c-material:{sid}"); tg.tap(1, f"c-labour:{sid}"); assert status(ws, sid) == "manager" and not flow.last_delay(sid), "a reason here is not Blocked"
+    tg.tap(1, f"c-done:{sid}"); assert "start again" in tg.said(1)[-1]
+    tg.msg(1, "steel truck is stuck in Nashik"); assert "Added" in tg.said(1)[-1]
+    tg.tap(1, f"r-3:{sid}"); assert "When will it finish" in tg.said(1)[-1]
+    tg.tap(1, f"e-2:{sid}"); s, d = flow.stage(ws, sid), flow.last_delay(sid)
+    assert (s["status"], s["plan"], s["draft"]) == ("planned", db.day(5), None) and (d["old"], d["new"], d["kind"], d["words"], d["restart"]) == (was, db.day(5), "material,labour", "steel truck is stuck in Nashik", db.day(3))
+    assert f"Work starts {db.nice(db.day(3))}" in tg.said(1)[-1] and "Is this right" in tg.said(1)[-1] and "Nashik" in tg.said(5)[-1] and f"Work starts {db.nice(db.day(3))}" in tg.said(5)[-1]
+    tg.tap(1, f"ok:{sid}"); assert "Thank you" in tg.said(1)[-1]
+
+def test_he_can_change_one_answer(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, f"Reason: labour short\nStart Date: {db.nice(db.day(5))}\nEnd Date: {db.nice(db.day(7))}")
+    d = flow.last_delay(sid); assert (d["new"], d["restart"], d["kind"]) == (db.day(7), db.day(5), "labour") and "Is this right" in tg.said(1)[-1], "all in one message needs no questions"
+    db.run("UPDATE delays SET at='2020-01-01 09:00'")
+    tg.tap(1, f"change:{sid}"); tg.tap(1, f"g-finish:{sid}"); tg.msg(1, db.nice(db.day(9))); assert flow.stage(ws, sid)["plan"] == db.day(9)
+    tg.tap(1, f"change:{sid}"); tg.tap(1, f"g-restart:{sid}"); tg.msg(1, "tomorrow"); assert flow.last_delay(sid)["restart"] == db.day(1)
+    tg.tap(1, f"change:{sid}"); tg.tap(1, f"g-cause:{sid}"); tg.tap(1, f"c-labour:{sid}"); tg.tap(1, f"c-drawings:{sid}"); tg.tap(1, f"c-done:{sid}")
+    d = db.rows("SELECT * FROM delays"); assert len(d) == 1 and (d[0]["kind"], d[0]["restart"], d[0]["new"]) == ("drawings", db.day(1), db.day(9)) and "Is this right" in tg.said(1)[-1]
+
+def test_a_finish_before_the_start_is_asked_again(tg, ws, sid):
+    ask(ws, sid); tg.tap(1, f"when:{sid}"); tg.msg(1, "labour short"); tg.msg(1, db.nice(db.day(6))); tg.msg(1, db.nice(db.day(4)))
+    assert "before work starts" in tg.said(1)[-1] and status(ws, sid) == "manager"
+    tg.msg(1, db.nice(db.day(8))); assert flow.stage(ws, sid)["plan"] == db.day(8) and flow.last_delay(sid)["restart"] == db.day(6)
+
+def test_a_late_reply_without_a_date_starts_the_questions(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "not finished, labour short"); assert "start again" in tg.said(1)[-1]
+    tg.msg(1, "kaam chalu hai"); assert "When will it finish" in tg.said(1)[-1]; tg.msg(1, "done today"); assert "4 photos" in tg.said(1)[-1], "he can still say it is finished"
+
+def test_old_buttons_do_nothing_once_the_stage_moved_on(tg, ws, sid):
+    ask(ws, sid)
+    for b in ("e-7", "r-1", "ok", "change", "g-cause", "e-99", "r-x"): tg.tap(1, f"{b}:{sid}"); assert "moved on" in tg.said(1)[-1], b
+    tg.msg(1, "3 days more, labour short"); quiet(sid, 1); talk.announce(flow.act(ws, sid, "crm", "ask")); assert flow.people(ws, "manager")[0]["step"] is None
 
 def test_details_can_be_a_voice_note(tg, ws, sid, monkeypatch):
     monkeypatch.setenv("SPEECH_KEY", "k"); monkeypatch.setattr(telegram, "fetch", lambda f: b"x"); monkeypatch.setattr(calls, "transcribe", lambda d, n: "steel ka truck nahi aaya")

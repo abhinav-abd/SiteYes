@@ -140,5 +140,5 @@ def test_the_sample_chat_shows_ticks_and_counts_each_reason(v):
     for k in ("material", "labour"): d = v.ok("tap", stage=four, what="c-" + k, **pm)
     assert v.item(d, "4th")["kinds"] == "material,labour" and d["chats"]["manager_step"] == "cause"
     assert {x["kind"]: x["n"] for x in d["me"]["why"]} == {"drawings": 1, "material": 1, "labour": 1}
-    d = v.ok("tap", stage=four, what="c-done", **pm); assert d["chats"]["manager_step"] == "more"
+    d = v.ok("tap", stage=four, what="c-done", **pm); assert d["chats"]["quick"] == {"stage": four, "buttons": [["Already working", "r-0"], ["Tomorrow", "r-1"], ["In 3 days", "r-3"]]}
     d = v.ok("reply", stage=four, text="steel truck stuck at the plant", **pm); assert "truck" in v.item(d, "4th")["moved"]["words"]
