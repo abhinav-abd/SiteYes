@@ -2,7 +2,7 @@
 They never guess: when a reply is unclear they ask."""
 import re
 from datetime import date, timedelta
-from . import db
+from . import db, stages
 from .flow import PHOTOS_NEEDED
 
 MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
@@ -65,7 +65,7 @@ def about_finish(t):
     if not starts and (two := pair(t)): return max(two).isoformat() + " tak"
     if not starts: return t
     # "start on 5 Jan, 2 days work" does not say when it ends, so leave the length out and ask
-    return ", ".join(x for x in bits if x not in starts and not re.search(LENGTH, x))
+    return ", ".join(x for x in bits if x not in starts and (re.search(LATE, x) or not re.search(LENGTH, x)))
 
 def find_date(text, future):
     """future decides what 'kal' (yesterday or tomorrow) and a bare weekday mean."""
@@ -148,14 +148,14 @@ def missing(photos, cert):
 
 WHEN = (("Today", "d0"), ("Yesterday", "d1"))
 
-def next_question(photos, cert, done):
+def next_question(photos, cert, done, name="slab"):
     """One thing at a time: the date, the photos, then the certificate. Returns (question, buttons)."""
     if not done: return "When did the work finish? Tap one, or type the date.", WHEN
-    if photos == 0: return f"Please send {PHOTOS_NEEDED} photos: the whole floor, two close-ups and the building from outside.", ()
+    if photos == 0: return f"Please send {PHOTOS_NEEDED} photos: {stages.photos(name)}.", ()
     if photos < PHOTOS_NEEDED: return f"I have {photos} of {PHOTOS_NEEDED} photos. Please send {PHOTOS_NEEDED - photos} more.", ()
     return "Got the photos. Last thing: send the architect's certificate, as a PDF or a photo.", ()
 
-def decide(photos, cert, text, hint=None, done=None):
+def decide(photos, cert, text, hint=None, done=None, name="slab"):
     """One action, in the same shape the agent uses. done is the finish date he already gave."""
     kind, when = read(text, hint)
     if kind == "blocked": return {"action": "blocked", "why": text.strip()[:200], "reason": "The project manager says the work is blocked."}
@@ -166,6 +166,6 @@ def decide(photos, cert, text, hint=None, done=None):
     need = missing(photos, cert)
     if done and not need: return {"action": "ready", "date": done, "reason": "Photos, certificate and finish date are in."}
     if done or photos or cert or kind == "finished":
-        question, buttons = next_question(photos, cert, done)
+        question, buttons = next_question(photos, cert, done, name)
         return {"action": "ask", "question": question, "buttons": buttons, "date": done or "", "reason": f"Missing: {need if done else 'the finish date'}."}
     return {"action": "ask", "question": "Is it finished? Tap one, or type the new date.", "buttons": (("Finished", "fin"), ("Not finished", "when"), ("Blocked", "why")), "reason": "The reply was not clear."}

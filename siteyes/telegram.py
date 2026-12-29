@@ -1,7 +1,7 @@
 """Telegram in and out. Long polling, so no public address is needed."""
 import os, re, secrets, time
 import requests
-from . import calls, db, flow, form, rules, talk
+from . import calls, db, excel, flats, flow, form, rules, talk
 
 held = {}   # chat id -> message that arrived before we knew which stage it was about
 
@@ -21,7 +21,7 @@ def learn_name():
     if not os.environ.get("BOT_USERNAME") and (bot := api("getMe")): os.environ["BOT_USERNAME"] = bot["username"]
 
 def keys(buttons):
-    size = 2 if len(buttons) > 3 else 3
+    size = 4 if any(d.startswith("u-") for _, d in buttons) else 2 if len(buttons) > 3 else 3
     return [[{"text": t, "callback_data": d} for t, d in buttons[k:k + size]] for k in range(0, len(buttons), size)]
 
 def send(p, text, buttons=(), photos=(), file=None):
@@ -85,6 +85,22 @@ def start(chat, code):
             db.run("UPDATE stages SET question=NULL WHERE id=? AND question LIKE 'Not delivered%'", s["id"])
             talk.announce(s)
 
+def plan(people, m):
+    """The project manager sends his plan as an Excel file. Same rules as the website's upload, and the CRM team can undo it there."""
+    mine = [p for p in people if p["role"] == "manager"]
+    p, doc = mine[0], m["document"]
+    if len({x["ws"] for x in mine}) > 1: return talk.tell(p, "You are on more than one project, so please give this file to your CRM team.")
+    if doc.get("file_size", 0) > 5_000_000: return talk.tell(p, "This file is over 5 MB. Keep only the plan sheet and send it again.")
+    data = fetch(doc["file_id"])
+    if not data: return talk.tell(p, "I could not open that file. Please send it again.")
+    try: out = excel.load(p["ws"], doc["file_name"], data)
+    except flow.Refused as no: return talk.tell(p, str(no))
+    did = " and ".join(x for x in (f"{out['added']} stage{'s' if out['added'] != 1 else ''} added" if out["added"] else "", f"{out['moved']} date{'s' if out['moved'] != 1 else ''} updated" if out["moved"] else "") if x) or "nothing new"
+    talk.tell(p, f"Got your plan: {did}." + ("\nPlease check:\n" + "\n".join(out["skipped"][:8]) + (f"\nand {len(out['skipped']) - 8} more" if len(out["skipped"]) > 8 else "") if out["skipped"] else ""))
+    if out["added"] or out["moved"]:
+        for c in flow.people(p["ws"], "crm"):
+            if c["chat_id"]: talk.tell(c, f"{p['name']} sent a new plan: {did}. Please check the dates and amounts in SiteYes.")
+
 def pick(chat, m, options, word):
     first = chat not in held
     held.setdefault(chat, []).append(m)
@@ -103,6 +119,7 @@ def on_message(m):
         except flow.Refused as no: return api("sendMessage", chat_id=chat, text=str(no))
         m = {k: v for k, v in m.items() if k not in ("voice", "audio")} | {"text": text}       # heard once, so it is words from here on
     if any(form.typed(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
+    if re.search(r"\.(xlsx|csv|xls)$", (m.get("document") or {}).get("file_name") or "", re.I) and any(p["role"] == "manager" for p in people): return plan(people, m)
     quoted = m.get("reply_to_message", {}).get("message_id")
     asked = quoted and db.row("SELECT * FROM messages WHERE tg_id=? AND person_id IN (%s)" % ",".join(str(p["id"]) for p in people), quoted)
     to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
@@ -115,6 +132,10 @@ def on_message(m):
         return note(*to_call[0], m, text) if len(to_call) == 1 else pick(chat, m, to_call, "Which call is this about?")
     if not any(p["role"] == "manager" for p in people): return api("sendMessage", chat_id=chat, text="Nothing is waiting for you. I will message you when there is news.")
     if not waiting:
+        # a certificate that comes after the stage was marked ready
+        if (m.get("document") or m.get("photo")) and (owed := [x for x in stages(people, "manager", "status IN ('crm','raised') AND cert_file IS NULL") if flow.cert_rule(x[1]["ws"]) == "later"]):
+            if len(owed) == 1 or (owed := [x for x in owed if x[0]["step"] == "cert" and x[0]["stage_id"] == x[1]["id"]] or owed) and len(owed) == 1: return take(*owed[0], m, text)
+            return pick(chat, m, owed, "Which stage is this certificate for?")
         ahead = stages(people, "manager", "status IN ('planned','draft','blocked')")
         news = m.get("photo") or m.get("document") or m.get("voice") or m.get("audio") or rules.read(text)[0]
         if not ahead or not news: return api("sendMessage", chat_id=chat, text="Nothing is waiting for you. To report a delay early, type it here, like: 1 week delay.")
@@ -155,6 +176,13 @@ def take(p, s, m, text):
         if not saved: return talk.tell(p, "I could not save that file. Please send it again.", s)
         file = f"{'photo' if photo else 'doc'}:{fid}:{saved}"
     elif not text: return talk.tell(p, "Please send photos, the certificate or a short reply.", s)
+    if file and s["status"] in ("crm", "raised") and not s["cert_file"]:
+        db.run("UPDATE stages SET cert_file=?, cert_no=COALESCE(?,cert_no) WHERE id=?", file, rules.number(text), s["id"])
+        flow.log(s["ws"], s["id"], p["name"], "certificate", "The architect's certificate came later")
+        talk.said(p, s, text or "Certificate")
+        if p["step"] == "cert": talk.step(p, None)
+        talk.alert(s, f"The architect's certificate for {flow.title(s)} is in SiteYes.")
+        return talk.tell(p, "Thank you. The certificate is saved.", s)
     if s["status"] not in ("planned", "draft", "blocked", "manager"): return talk.tell(p, "Thank you, but this stage has already moved on.", s)
     talk.reply(p, s, text, photos, file)
     return p, s["id"], text
@@ -183,6 +211,8 @@ def on_button(cb):
     talk.tap(p, s, what)
     if what.startswith(form.TAPS):       # show his ticks on the same message. An answered question loses its buttons
         now = flow.stage(s["ws"], s["id"])
+        if what.startswith("u-") and now["status"] == "manager" and flats.open_(now) and what != "u-all":
+            return api("editMessageReplyMarkup", chat_id=chat, message_id=cb["message"].get("message_id"), reply_markup={"inline_keyboard": keys(talk.press(now, flats.buttons(now)))}) if what != "u-done" else None
         left = what.startswith("c-") and now["status"] in ("planned", "blocked", "manager") and not (what == "c-done" and form.sofar(now).get("kind"))
         api("editMessageReplyMarkup", chat_id=chat, message_id=cb["message"].get("message_id"), reply_markup={"inline_keyboard": keys(talk.press(now, form.buttons(now, "cause"))) if left else []})
 

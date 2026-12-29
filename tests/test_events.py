@@ -10,9 +10,10 @@ ORDER = ["workspace_created", "stage_started", "manager_replied", "agent_action"
 def limits(): web.hits.clear()
 
 def run(app):
-    v = Visitor(app); d = v.ok("sample"); nine = v.item(d, "9th")["id"]
+    v = Visitor(app); d = v.ok("sample"); nine = v.item(d, "3rd")["id"]
     v.ok("act", stage=nine, action="ask", **{"as": "crm"})
     v.ok("reply", stage=nine, text="ho gaya, kal cast hua, Dev 98765", photos=4, **{"as": "manager"})
+    v.ok("tap", stage=nine, what="u-all", **{"as": "manager"})
     v.ok("reply", stage=nine, text="certificate AC-050", cert=True, **{"as": "manager"})
     v.ok("act", stage=nine, action="raise", **{"as": "crm"})
     return v

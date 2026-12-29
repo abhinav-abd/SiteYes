@@ -105,6 +105,12 @@ def mail_change(what, f, too_many):
         return "", "Email updates are off."
     return "", ""
 
+CERT = {"required": "Wait for it before a demand", "later": "Raise the demand first, collect it later", "none": "We do not use it for demands"}
+def cert_part():
+    rule = flow.cert_rule(g.ws["id"])
+    return Markup('<h2>Architect’s certificate</h2><form method="post">{}<input type="hidden" name="what" value="cert"><label for="cert">For each stage<select id="cert" name="cert">{}</select></label><button class="quiet">Save</button></form>').format(
+        token(), Markup("").join(Markup('<option value="{}"{}>{}</option>').format(k, Markup(" selected") if k == rule else "", v) for k, v in CERT.items()))
+
 def tg_link(code):
     """Empty until we know our own bot's name, so a code never goes to someone else's bot."""
     name = os.environ.get("BOT_USERNAME")
@@ -233,6 +239,11 @@ def add_pages(app, enter, too_many):
                 wrong, good = mail_change(f("what"), f, too_many)
                 if wrong: good = ""
                 g.ws = db.row("SELECT * FROM workspaces WHERE id=?", g.ws["id"])
+            elif f("what") == "cert":
+                if g.role != "crm": abort(403)
+                if f("cert") in CERT:
+                    db.run("UPDATE workspaces SET cert=? WHERE id=?", f("cert"), g.ws["id"])
+                    good = "Saved."
             elif too_many("account", 10, 900): wrong = "Too many tries. Please wait 15 minutes."
             elif not check_password_hash(g.person["pw"], request.form.get("password", "")): wrong = "That is not your current password."
             elif f("what") == "password":
@@ -252,7 +263,7 @@ def add_pages(app, enter, too_many):
         remove = Markup('<h2>Delete this project</h2><p>This deletes every stage, photo, certificate and person in {}. It cannot be undone.</p><form method="post">{}<input type="hidden" name="what" value="delete">{}<button class="quiet">Delete project for good</button></form>').format(
             g.ws["name"], token(), Markup('<label for="dp">Current password<input id="dp" name="password" type="password" required autocomplete="current-password"></label>')) if g.role == "crm" else ""
         return page("Account", Markup('<h1>Account</h1>{}{}<p>{}, {}. {}</p><form method="post" action="/logout">{}<button class="quiet">Log out</button></form>{}{}<h2>Change password</h2><form method="post">{}<input type="hidden" name="what" value="password">{}{}<button>Change password</button></form>{}<p><a href="/app">Go to your stages</a></p>').format(
-            error(wrong), Markup('<p role="status"><b>{}</b></p>').format(good) if good else "", g.person["name"], ROLES[g.role], g.person["email"], token(), alerts, mail_part() if g.role == "crm" else "", token(), now(), field("New password", "new", "password", note="At least 10 characters", minlength=10, autocomplete="new-password"), remove), 400 if wrong else 200)
+            error(wrong), Markup('<p role="status"><b>{}</b></p>').format(good) if good else "", g.person["name"], ROLES[g.role], g.person["email"], token(), alerts, Markup("{}{}").format(cert_part(), mail_part()) if g.role == "crm" else "", token(), now(), field("New password", "new", "password", note="At least 10 characters", minlength=10, autocomplete="new-password"), remove), 400 if wrong else 200)
 
     @app.get("/privacy")
     def privacy():

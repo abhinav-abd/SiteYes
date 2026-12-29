@@ -101,6 +101,6 @@ def log(s, who, words, voice=False):
     db.run("UPDATE calls SET undo=? WHERE id=?", json.dumps({"was": was, "now": picture(s), "delay": delay, "mail": sent}), call)
     p = talk.contact(s)
     if p:
-        need = rules.missing(len(flow.photos(s)), s["cert_file"]) if c["action"] == "will_send" and s["status"] == "manager" else ""
+        need = rules.missing(len(flow.photos(s)), flow.cert_ok(s)) if c["action"] == "will_send" and s["status"] == "manager" else ""
         talk.tell(p, f"{who} noted this from your call about {title(s)}:\n{c['summary']}" + (f"\nPlease send {need} here." if need else "") + "\nIf that is wrong, reply here.", s)
     return s, c["summary"]

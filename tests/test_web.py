@@ -25,16 +25,17 @@ def test_pages_open(app):
     assert "default-src 'self'" in c.get("/").headers["Content-Security-Policy"]
 
 def test_visitor_takes_a_sample_stage_to_ready_for_demand(v):
-    nine, pm, crm = v.item(v.first, "9th floor")["id"], {"as": "manager"}, {"as": "crm"}
+    nine, pm, crm = v.item(v.first, "3rd floor")["id"], {"as": "manager"}, {"as": "crm"}
     v.ok("act", stage=nine, action="ask", **crm)
-    d = v.ok("reply", stage=nine, text="ho gaya, kal cast hua", photos=4, **pm)
-    assert v.item(d, "9th")["st"] == "manager" and "certificate" in d["chats"]["manager"][-1]["text"]
+    d = v.ok("reply", stage=nine, text="ho gaya, kal cast hua", photos=4, **pm); assert "Which flats" in d["chats"]["manager"][-1]["text"] and ["301", "u-301"] in d["chats"]["quick"]["buttons"]
+    d = v.ok("tap", stage=nine, what="u-all", **pm)
+    assert v.item(d, "3rd")["st"] == "manager" and "certificate" in d["chats"]["manager"][-1]["text"]
     d = v.ok("reply", stage=nine, text="certificate AC-050", cert=True, **pm)
-    assert v.item(d, "9th")["st"] == "crm" and v.item(d, "9th")["cert"] == "AC-050"
-    d = v.ok("act", stage=nine, action="raise", **crm); assert v.item(d, "9th")["st"] == "raised"
-    d = v.ok("act", stage=nine, action="unraise", **crm); assert v.item(d, "9th")["st"] == "crm"
+    assert v.item(d, "3rd")["st"] == "crm" and v.item(d, "3rd")["cert"] == "AC-050"
+    d = v.ok("act", stage=nine, action="raise", **crm); assert v.item(d, "3rd")["st"] == "raised"
+    d = v.ok("act", stage=nine, action="unraise", **crm); assert v.item(d, "3rd")["st"] == "crm"
     d = v.ok("act", stage=nine, action="send_back", why="Photos not clear", **crm)
-    assert v.item(d, "9th")["st"] == "manager" and "Photos not clear" in d["chats"]["manager"][-1]["text"]
+    assert v.item(d, "3rd")["st"] == "manager" and "Photos not clear" in d["chats"]["manager"][-1]["text"]
 
 def test_a_call_is_logged_on_the_website(v, monkeypatch):
     four = v.item(v.first, "4th floor"); assert four["alert"] and four["pm"] == "Dev"
@@ -123,7 +124,7 @@ def test_samples_are_limited_and_never_use_telegram(app, monkeypatch):
     monkeypatch.setenv("SAMPLES_PER_HOUR", "2")
     from siteyes import web; web.hits.clear()
     monkeypatch.setattr(talk, "send", lambda *a: pytest.fail("a sample must not message anyone"))
-    a = Visitor(app); d = a.ok("sample"); a.ok("act", stage=a.item(d, "9th")["id"], action="ask")
+    a = Visitor(app); d = a.ok("sample"); a.ok("act", stage=a.item(d, "3rd")["id"], action="ask")
     Visitor(app).ok("sample"); assert Visitor(app).post("sample").status_code == 429
 
 def test_old_samples_are_deleted_but_real_projects_stay(v, ws, sid):
@@ -140,5 +141,5 @@ def test_the_sample_chat_shows_ticks_and_counts_each_reason(v):
     for k in ("material", "labour"): d = v.ok("tap", stage=four, what="c-" + k, **pm)
     assert v.item(d, "4th")["kinds"] == "material,labour" and d["chats"]["manager_step"] == "cause"
     assert {x["kind"]: x["n"] for x in d["me"]["why"]} == {"drawings": 1, "material": 1, "labour": 1}
-    d = v.ok("tap", stage=four, what="c-done", **pm); assert d["chats"]["quick"] == {"stage": four, "buttons": [["Already working", "r-0"], ["Tomorrow", "r-1"], ["In 3 days", "r-3"]]}
+    d = v.ok("tap", stage=four, what="c-done", **pm); assert d["chats"]["quick"] == {"stage": four, "buttons": [["Change", "change"]]}
     d = v.ok("reply", stage=four, text="steel truck stuck at the plant", **pm); assert "truck" in v.item(d, "4th")["moved"]["words"]
