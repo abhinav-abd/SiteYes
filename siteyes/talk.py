@@ -19,8 +19,8 @@ def tell(p, text, s=None, buttons=(), photos=(), file=None):
 
 def money(s):
     if not s["amount"]: return ""
-    amount = f"₹{s['amount']:g} cr" if s["amount"] >= .1 else f"₹{s['amount'] * 100:g} lakh"
-    return f" {amount}{f' from {s['flats']} flats' if s['flats'] else ''} is waiting."
+    amount = f"₹{round(s['amount'], 2):g} cr" if s["amount"] >= .1 else f"₹{round(s['amount'] * 100, 1):g} lakh"
+    return f" {amount}{f' from {s['flats']} flat{'s' if s['flats'] > 1 else ''}' if s['flats'] else ''} is waiting."
 
 def contact(s):
     """The project manager for this stage's tower."""

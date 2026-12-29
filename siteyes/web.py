@@ -36,7 +36,7 @@ def new_sample():
     ws = flow.new_workspace("Sample project", sample=True)
     for name, role in (("You", "crm"), ("Dev", "manager"), ("Sunny", "sales")): flow.add_person(ws, name, role)
     def seed(tower, name, plan, amount, flats, photos=False, **more):
-        sid = flow.add_stage(ws, tower, name, plan, amount, flats)
+        sid = flow.add_stage(ws, tower, name, plan, flats=flats, price=amount * 10, share=10)       # 10% of the flats' price
         if more: db.run(f"UPDATE stages SET {','.join(k + '=?' for k in more)} WHERE id=?", *more.values(), sid)
         if photos:
             for n in range(4): db.run("INSERT INTO photos(stage_id,round,file_id) VALUES(?,1,'sample')", sid)
@@ -66,7 +66,7 @@ def state(**more):
         moves = db.rows("SELECT * FROM delays WHERE stage_id=? ORDER BY id", s["id"])
         real = [m for m in moves if m["new"]]
         logged = db.rows("SELECT * FROM calls WHERE stage_id=? ORDER BY id DESC LIMIT 10", s["id"])
-        items.append({"id": s["id"], "t": s["tower"], "n": n or 1, "nf": not n, "m": flow.title(s), "amt": s["amount"], "flats": s["flats"], "plan": s["plan"], "askon": s["ask_on"], "lock": bool(s["locked"]),
+        items.append({"id": s["id"], "t": s["tower"], "n": n or 1, "nf": not n, "m": flow.title(s), "amt": s["amount"], "price": s["price"], "share": s["share"], "flats": s["flats"], "plan": s["plan"], "askon": s["ask_on"], "lock": bool(s["locked"]),
                       "st": s["status"], "due": s["due"], "fin": s["finished"], "cert": s["cert_no"], "raised": s["raised_at"], "why": s["blocked"], "back": s["sent_back"],
                       "q": s["question"], "hascert": bool(s["cert_file"]), "alert": bool(s["alerted"]) and s["status"] == "manager", "since": s["quiet_since"], "pm": p and p["name"], "phone": p and p["phone"],
                       "done": s["done_on"], "certpdf": (s["cert_file"] or "").endswith(".pdf"),
@@ -193,6 +193,23 @@ def create_app():
         events.track(g.ws["id"], "feedback_given")
         return state()
 
+    def worth(b):
+        """Returns (price of all the flats, share, flats) from one flat's price, the flats sold and this stage's share."""
+        try: each, share, flats = float(b.get("each") or 0), float(b.get("share") or 0), int(b.get("flats") or 0)
+        except (TypeError, ValueError): raise Refused("Price, flats and share must be numbers.")
+        if not 0 <= each <= 1000 or not 0 <= flats <= 5000: raise Refused("Check the flat price and the number of flats.")
+        if not 0 <= share <= 100: raise Refused("The share must be between 0 and 100%.")
+        if (each or share) and not (each and share and flats): raise Refused("To work out the demand, give all three: flat price, flats sold and this stage's share.")
+        return round(each * flats, 6), share, flats
+
+    @app.post("/api/amount")
+    def amount():
+        if g.role != "crm": raise Refused("Only the CRM team can do that.")
+        price, share, flats = worth(g.body)
+        if not price: raise Refused("Give the flat price, flats sold and this stage's share.")
+        flow.set_amount(g.ws["id"], sid(), price, share, flats, me())
+        return state()
+
     @app.post("/api/stage")
     def stage():
         if g.role != "crm": raise Refused("Only the CRM team can do that.")
@@ -201,10 +218,8 @@ def create_app():
         if tower.lower().startswith("tower "): tower = tower[6:].strip()
         if not tower or not name: raise Refused("Give the tower and the stage.")
         if db.row("SELECT COUNT(*) n FROM stages WHERE ws=?", g.ws["id"])["n"] >= 500: raise Refused("This project already has 500 stages.")
-        try: amount, flats = float(b.get("amount") or 0), int(b.get("flats") or 0)
-        except (TypeError, ValueError): raise Refused("Amount and flats must be numbers.")
-        if not 0 <= amount <= 10000 or not 0 <= flats <= 5000: raise Refused("Check the amount and the number of flats.")
-        try: flow.add_stage(g.ws["id"], tower, name, flow.past(b.get("plan"), "planned date").isoformat(), amount, flats)
+        price, share, flats = worth(b)
+        try: flow.add_stage(g.ws["id"], tower, name, flow.past(b.get("plan"), "planned date").isoformat(), flats=flats, price=price, share=share)
         except sqlite3.IntegrityError: raise Refused("That stage is already on your list.")
         return state()
 

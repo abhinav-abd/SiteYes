@@ -58,3 +58,19 @@ def test_upload_through_the_website():
     r = v.c.post("/api/upload", data={"sample": "1"}, headers={"X-SiteYes": "1"}).json["upload"]
     assert r["added"] == 3 and len(r["skipped"]) == 2
     assert v.ok("upload/undo")["kept"] == 0
+
+def one(ws, head, *row):
+    out = excel.load(ws, "p.xlsx", book(["Tower", "Milestone", "Planned Date", *head], ["C", "Plinth", FAR, *row]))
+    s = db.row("SELECT * FROM stages WHERE ws=? AND name='Plinth'", ws); db.run("DELETE FROM stages WHERE id=?", s["id"])
+    return s["amount"], s["share"], out["skipped"]
+
+def test_the_demand_is_the_stages_share_of_the_flat_price(ws):
+    assert one(ws, ["Flat price (cr)", "Flats sold", "CLP %"], 1, 18, 10)[:2] == (1.8, 10)
+    assert one(ws, ["Agreement value", "Units", "Share"], 180000000, 18, .1)[:2] == (1.8, 10), "a cell formatted as 10%"
+    assert one(ws, ["Flats", "Price per flat", "Share %"], 18, "1 cr", "7.5%")[:2] == (1.35, 7.5)
+    assert one(ws, ["Demand %", "Demand amount", "Flats"], 10, 1.8, 18)[:2] == (1.8, 0), "already the demand"
+    assert one(ws, ["% complete", "Amount (cr)", "Flats"], 40, 1.8, 18)[:2] == (1.8, 0)
+
+def test_a_full_price_is_never_shown_as_the_demand(ws):
+    amount, _, notes = one(ws, ["Flat price (cr)", "Flats"], 1, 18); assert amount == 0 and "no share" in notes[0]
+    amount, _, notes = one(ws, ["Flat price (cr)", "Share %"], 1, 10); assert amount == 0 and "no number of flats" in notes[0]

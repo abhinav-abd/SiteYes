@@ -49,14 +49,25 @@ def add_person(ws, name, role, tower="", phone=""):
     _, pid = db.run("INSERT INTO people(ws,name,role,tower,phone,code) VALUES(?,?,?,?,?,?)", ws, name.strip(), role, tower.strip(), phone.strip(), secrets.token_urlsafe(12))
     return pid
 
-def add_stage(ws, tower, name, plan, amount=0, flats=0, locked=False):
+def add_stage(ws, tower, name, plan, amount=0, flats=0, locked=False, price=0, share=0):
+    """amount is what this stage asks buyers for. With price (all its flats together) and share (its % in the payment plan), it is worked out."""
+    if price and share: amount = demand(price, share)
     date.fromisoformat(plan)
     ask_on = db.day(-ASK_BEFORE, plan)
     status = "draft" if ask_on <= db.today().isoformat() and not locked else "planned"
-    _, sid = db.run("INSERT INTO stages(ws,tower,name,plan,ask_on,amount,flats,locked,status) VALUES(?,?,?,?,?,?,?,?,?)",
-                    ws, tower.strip(), name.strip(), plan, ask_on, amount, flats, int(locked), status)
+    _, sid = db.run("INSERT INTO stages(ws,tower,name,plan,ask_on,amount,flats,locked,status,price,share) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    ws, tower.strip(), name.strip(), plan, ask_on, amount, flats, int(locked), status, price if share else 0, share if price else 0)
     log(ws, sid, "CRM team", "added", f"Planned for {db.nice(plan)}")
     return sid
+
+def demand(price, share): return round(price * share / 100, 6)
+
+def set_amount(ws, sid, price, share, flats, who):
+    """The CRM team corrects the demand. A raised stage keeps the amount it was raised for."""
+    if stage(ws, sid)["status"] == "raised": raise Refused("This demand is already raised. Undo that first to change the amount.")
+    db.run("UPDATE stages SET price=?, share=?, flats=?, amount=? WHERE id=? AND ws=? AND status<>'raised'", price, share, flats, demand(price, share), sid, ws)
+    log(ws, sid, who, "amount", f"{share:g}% of ₹{round(price, 4):g} cr, {flats} flat{'s' if flats > 1 else ''}")
+    return stage(ws, sid)
 
 def stage(ws, sid):
     found = db.row("SELECT * FROM stages WHERE id=? AND ws=?", sid, ws)

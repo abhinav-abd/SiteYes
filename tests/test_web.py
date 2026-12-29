@@ -104,11 +104,20 @@ def test_other_sites_cannot_post(v):
     assert v.c.post("/api/act", data="x", headers={"X-SiteYes": "1"}).status_code == 403
 
 def test_add_stage_and_its_mistakes(v):
-    d = v.ok("stage", tower="Tower D", name="14th floor slab", plan=db.day(30), amount=2.4, flats=24)
-    assert v.item(d, "Tower D, 14th")["st"] == "planned"
+    d = v.ok("stage", tower="Tower D", name="14th floor slab", plan=db.day(30), each=1, flats=24, share=10)
+    i = v.item(d, "Tower D, 14th"); assert (i["st"], i["amt"], i["price"], i["share"]) == ("planned", 2.4, 24, 10), "only this stage's share is due"
     for bad in ({"tower": "", "name": "x", "plan": db.day(1)}, {"tower": "D", "name": "14th Floor Slab", "plan": db.day(1)}, {"tower": "E", "name": "x", "plan": "soon"},
-                {"tower": "E", "name": "x", "plan": db.day(1), "amount": "lots"}, {"tower": "E", "name": "x", "plan": db.day(1), "flats": -2}):
+                {"tower": "E", "name": "x", "plan": db.day(1), "each": "lots"}, {"tower": "E", "name": "x", "plan": db.day(1), "each": 1, "flats": 1}, {"tower": "E", "name": "x", "plan": db.day(1), "each": 1, "flats": 1, "share": 110}, {"tower": "E", "name": "x", "plan": db.day(1), "flats": -2}):
         assert v.post("stage", **bad).status_code == 409, bad
+
+def test_the_amount_can_be_corrected_until_it_is_raised(v):
+    d = v.ok("stage", tower="D", name="Plinth", plan=db.day(30)); i = v.item(d, "Tower D, Plinth"); assert i["amt"] == 0
+    db.run("UPDATE stages SET amount=1, flats=1 WHERE id=?", i["id"])      # added before shares existed: the full flat price
+    i = v.item(v.ok("amount", stage=i["id"], each=1, flats=1, share=10), "Tower D, Plinth"); assert (i["amt"], i["price"], i["share"]) == (.1, 1, 10)
+    assert i["log"][0]["detail"] == "10% of ₹1 cr, 1 flat" or i["log"][-1]["detail"] == "10% of ₹1 cr, 1 flat"
+    for bad in ({}, {"each": 1, "flats": 1}, {"each": 1, "share": 5}, {"each": -1, "flats": 1, "share": 5}): assert v.post("amount", stage=i["id"], **bad).status_code == 409
+    assert v.post("amount", stage=i["id"], each=1, flats=1, share=10, **{"as": "sales"}).status_code == 409
+    db.run("UPDATE stages SET status='raised' WHERE id=?", i["id"]); assert v.post("amount", stage=i["id"], each=2, flats=1, share=10).status_code == 409
 
 def test_samples_are_limited_and_never_use_telegram(app, monkeypatch):
     monkeypatch.setenv("SAMPLES_PER_HOUR", "2")
