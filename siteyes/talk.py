@@ -2,7 +2,7 @@
 It does not know about Telegram: `send` is set by telegram.py, and the sample chat works without it."""
 import os
 from datetime import date
-from . import db, flow
+from . import backup, db, flow
 from .flow import Refused, act, title
 
 send = None          # send(person, text, buttons, photos, file) -> message id, or None if it failed
@@ -11,11 +11,11 @@ def sample(ws): return bool(db.row("SELECT sample FROM workspaces WHERE id=?", w
 
 def tell(p, text, s=None, buttons=(), photos=(), file=None):
     """Save the message and send it. Returns False if the person could not be reached."""
-    live = send and not sample(p["ws"])
-    tg_id = send(p, text, buttons, photos, file) if live and p["chat_id"] else None
+    pretend = sample(p["ws"])
+    tg_id = send(p, text, buttons, photos, file) if send and p["chat_id"] and not pretend else None
     db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,tg_id,at) VALUES(?,?,?,0,?,?,?,?)",
            p["ws"], p["id"], s and s["id"], text, len(photos), tg_id, db.stamp())
-    return bool(tg_id) or not live
+    return bool(tg_id) or pretend
 
 def money(s):
     if not s["amount"]: return ""
@@ -48,8 +48,7 @@ def announce(s, intro=""):
         text, extra = f"{intro}{name} is ready for demand.{money(s)} The photos, certificate and approval are in SiteYes.", {}
     else:
         return True
-    live = send and not sample(s["ws"])
-    if p and (p["chat_id"] or not live):
+    if p and (p["chat_id"] or sample(s["ws"])):
         if tell(p, text, s, **extra): return True
         why = f"{p['name']} could not be reached on Telegram"
     elif s["status"] == "crm": return True          # the CRM team sees it on the web page
@@ -60,7 +59,7 @@ def announce(s, intro=""):
 
 def alert(s, text):
     for p in flow.people(s["ws"], "manager") + flow.people(s["ws"], "crm"):
-        if p["chat_id"] or not send or sample(s["ws"]): tell(p, text, s)
+        if p["chat_id"] or sample(s["ws"]): tell(p, text, s)
 
 def said(p, s, text, photos=0):
     db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,at) VALUES(?,?,?,1,?,?,?)", p["ws"], p["id"], s["id"], text[:1000], photos, db.stamp())
@@ -168,16 +167,23 @@ def clock():
     day, hour = db.today().isoformat(), int(os.environ.get("REMINDER_HOUR", "9"))
     if db.now().hour < hour: return
     flow.drop_old_samples()
-    for s in db.rows("SELECT s.* FROM stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0 AND s.status='planned' AND s.ask_on<=?", day):
+    backup.daily()
+    real = "SELECT s.* FROM stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0 AND "
+    for s in db.rows(real + "s.status='planned' AND s.ask_on<=?", day) + db.rows(real + "s.status IN ('engineer','architect','vp') AND s.due<=?", day):
+        try: daily(s, day)
+        except Exception as e: print("Stage", s["id"], "skipped:", type(e).__name__, flush=True)     # one bad stage must not stop the rest
+
+def daily(s, day):
+    if s["status"] == "planned":
         if s["locked"]: announce(act(s["ws"], s["id"], "siteyes", "ask"))
         else: act(s["ws"], s["id"], "siteyes", "remind_me")
-    for s in db.rows("SELECT s.* FROM stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0 AND s.status IN ('engineer','architect','vp') AND s.due<=?", day):
-        if s["reminded"] != day:
-            db.run("UPDATE stages SET reminded=? WHERE id=?", day, s["id"])
-            if announce(s, "Reminder:" if s["due"] == day else f"Reminder, this was due {db.nice(s['due'])}:"): flow.log(s["ws"], s["id"], "SiteYes", "reminded", (handler(s) or {}).get("name", ""))
-        gone = (db.today() - date.fromisoformat(s["due"])).days
-        if gone > 0 and s["alerted"] != s["due"] and agent.late(s, gone) == "alert_manager":
-            db.run("UPDATE stages SET alerted=? WHERE id=?", s["due"], s["id"])
-            alert(s, f"{title(s)} is late with the {({'vp': 'VP'}).get(s['status'], s['status'])}. It was due {db.nice(s['due'])}.{money(s)}")
+        return
+    if s["reminded"] != day:
+        db.run("UPDATE stages SET reminded=? WHERE id=?", day, s["id"])
+        if announce(s, "Reminder:" if s["due"] == day else f"Reminder, this was due {db.nice(s['due'])}:"): flow.log(s["ws"], s["id"], "SiteYes", "reminded", (handler(s) or {}).get("name", ""))
+    gone = (db.today() - date.fromisoformat(s["due"])).days
+    if gone > 0 and s["alerted"] != s["due"] and agent.late(s, gone) == "alert_manager":
+        db.run("UPDATE stages SET alerted=? WHERE id=?", s["due"], s["id"])
+        alert(s, f"{title(s)} is late with the {({'vp': 'VP'}).get(s['status'], s['status'])}. It was due {db.nice(s['due'])}.{money(s)}")
 
 from . import agent   # last, because the agent uses words() above

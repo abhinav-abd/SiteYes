@@ -1,0 +1,198 @@
+"""Sign-up, login, invites and people. Plain pages that work without JavaScript."""
+import hashlib, hmac, os, re, secrets, sqlite3
+from flask import abort, g, redirect, request, session, send_file
+from markupsafe import Markup, escape
+from werkzeug.security import check_password_hash, generate_password_hash
+from . import backup, db, flow
+
+ROLES = {"engineer": "Site engineer", "architect": "Architect", "vp": "VP", "manager": "Project manager", "crm": "CRM team", "sales": "Sales"}
+WEB_ROLES = ("crm", "sales")
+NOBODY = generate_password_hash(secrets.token_hex(8))      # so a wrong email takes as long as a wrong password
+CSS = """:root{--deep:#0a2a1e;--ink:#0b1f17;--pale:#f3f2ed;--line:#cfcec6;--orange:#ff6b2c}*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--orange);color:var(--ink);font:400 17px/1.45 Archivo,Arial,sans-serif}main{width:min(560px,100% - 32px);margin:5vh auto 40px;background:var(--pale);border-radius:8px;padding:clamp(22px,5vw,42px)}
+.logo{font-weight:900;font-stretch:120%;font-size:24px;letter-spacing:-.04em;text-decoration:none;display:inline-block;margin-bottom:26px}a{color:inherit;text-underline-offset:4px}
+h1{font-weight:850;font-stretch:120%;font-size:clamp(28px,6vw,38px);line-height:1;letter-spacing:-.025em;margin:0 0 14px}h2{font-size:20px;font-weight:800;font-stretch:112%;margin:34px 0 10px}p{margin:0 0 14px}
+form{display:grid;gap:14px;margin:18px 0}label{display:grid;gap:5px;font-weight:650}label small{font-weight:400;color:#55625b}input,select{font:inherit;border:2px solid var(--ink);background:#fff;border-radius:4px;min-height:52px;padding:0 12px;width:100%}
+button{font:750 18px Archivo,sans-serif;min-height:58px;padding:0 20px;border:0;border-radius:4px;background:var(--deep);color:#fff;cursor:pointer}.quiet{background:#dddcd6;color:var(--ink);min-height:44px;font-size:16px}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}.err{color:#a52d0b;font-weight:650}ul{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}li{border-bottom:1px solid var(--line);padding:14px 0;display:grid;gap:6px}
+li b{font-weight:700}li span{color:#55625b}li form{display:flex;flex-wrap:wrap;gap:8px;margin:0}code{background:#fff;border:1px solid var(--line);border-radius:4px;padding:9px 11px;font-size:15px;overflow-wrap:anywhere;user-select:all}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 0;border-bottom:1px solid var(--line);font-weight:400}td{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}"""
+
+def mark(p):
+    """Changes with the password, so a new password logs every other device out."""
+    return hashlib.sha256((p["pw"] or "").encode()).hexdigest()[:16]
+
+def page(title, body, status=200):
+    return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{escape(title)}, SiteYes</title>'
+            f'<link rel="stylesheet" href="/static/font.css"><link rel="icon" href="/static/icon.svg"><style>{CSS}</style></head><body><main><a class="logo" href="/">SiteYes</a>{body}</main></body></html>'), status
+
+def token():
+    session.setdefault("csrf", secrets.token_hex(16))
+    return Markup('<input type="hidden" name="csrf" value="{}">').format(session["csrf"])
+
+def field(label, name, kind="text", value="", note="", **more):
+    extra = Markup(" ").join(Markup('{}="{}"').format(k.replace("_", "-"), v) for k, v in more.items())
+    return Markup('<label for="{n}">{l}{s}<input id="{n}" name="{n}" type="{k}" value="{v}" required {e}></label>').format(n=name, l=label, k=kind, v=value, e=extra, s=Markup("<small>{}</small>").format(note) if note else "")
+
+def error(text): return Markup('<p class="err" role="alert">{}</p>').format(text) if text else ""
+
+def problem(password, email=""):
+    if len(password) < 10: return "Use at least 10 characters for the password."
+    if len(password) > 200: return "That password is too long."
+    if password.lower() in ("1234567890", "password123", "0123456789", email.lower()): return "Please choose a password that is harder to guess."
+
+def log_in(p):
+    session.clear()
+    session.permanent = True
+    session["uid"], session["mark"] = p["id"], mark(p)
+
+def invite(p):
+    if p["role"] in WEB_ROLES: return request.url_root.rstrip("/") + "/join/" + p["code"]
+    return f"https://t.me/{os.environ.get('BOT_USERNAME', 'your_bot')}?start={p['code']}"
+
+def admin_ok(given):
+    key = os.environ.get("ADMIN_KEY", "")
+    return len(key) >= 16 and hmac.compare_digest(key.encode(), (given or "").encode())
+
+def add_pages(app, enter, too_many):
+    def posted():
+        """True for a form sent from our own page."""
+        if request.method != "POST": return False
+        if not hmac.compare_digest(session.get("csrf", "none"), request.form.get("csrf", "")): abort(403, "This page is old. Go back, reload and try again.")
+        return True
+
+    def need(*roles):
+        if not enter() or g.ws["sample"]: return redirect("/login")
+        if roles and g.role not in roles: abort(403)
+
+    f = lambda name: request.form.get(name, "").strip()
+
+    @app.route("/signup", methods=["GET", "POST"])
+    def signup():
+        wrong = ""
+        if posted():
+            email, pw = f("email").lower(), request.form.get("password", "")
+            if too_many("signup", 10, 3600): wrong = "Too many sign-ups from this network. Please try again in an hour."
+            elif not f("name") or not f("project"): wrong = "Give your name and the project's name."
+            elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 200: wrong = "Check the email address."
+            elif wrong := problem(pw, email): pass
+            elif db.row("SELECT 1 FROM people WHERE email=?", email): wrong = "That email already has an account. Log in instead."
+            else:
+                ws = flow.new_workspace(f("project")[:80])
+                _, pid = db.run("INSERT INTO people(ws,name,role,email,pw) VALUES(?,?,'crm',?,?)", ws, f("name")[:60], email, generate_password_hash(pw))
+                log_in(db.row("SELECT * FROM people WHERE id=?", pid))
+                return redirect("/people")
+        return page("Sign up", Markup('<h1>Use SiteYes on your project</h1><p>You will be the CRM team for this project. Next, you add your engineer, architect and VP.</p>{}<form method="post">{}{}{}{}{}<button>Create project</button></form><p><a href="/login">I have an account</a></p><p>By signing up you agree to how we <a href="/privacy">keep your data</a>.</p>').format(
+            error(wrong), token(), field("Your name", "name", value=f("name"), maxlength=60, autocomplete="name"), field("Project name", "project", value=f("project"), maxlength=80),
+            field("Work email", "email", "email", f("email"), autocomplete="email"), field("Password", "password", "password", note="At least 10 characters", minlength=10, autocomplete="new-password")), 400 if wrong else 200)
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        wrong = ""
+        if posted():
+            email = f("email").lower()
+            if too_many("login", 20, 900) or too_many("login " + email, 8, 900): wrong = "Too many tries. Please wait 15 minutes."
+            else:
+                p = db.row("SELECT * FROM people WHERE email=?", email)
+                if check_password_hash(p["pw"] if p else NOBODY, request.form.get("password", "")) and p:
+                    log_in(p)
+                    return redirect("/app")
+                wrong = "That email and password do not match."
+        return page("Log in", Markup('<h1>Log in</h1>{}<form method="post">{}{}{}<button>Log in</button></form><p><a href="/signup">Start a new project</a></p><p>Forgot the password? Ask a CRM team member on your project for a new link.</p>').format(
+            error(wrong), token(), field("Work email", "email", "email", f("email"), autocomplete="email"), field("Password", "password", "password", autocomplete="current-password")), 400 if wrong else 200)
+
+    @app.post("/logout")
+    def logout():
+        posted()
+        session.clear()
+        return redirect("/")
+
+    @app.route("/join/<code>", methods=["GET", "POST"])
+    def join(code):
+        p = db.row("SELECT * FROM people WHERE code=? AND role IN ('crm','sales')", code) if not too_many("join", 30, 900) else None
+        if not p: return page("Link used", "<h1>This link has been used</h1><p>Ask the person who sent it for a new one.</p>", 404)
+        wrong = ""
+        if posted():
+            email, pw = f("email").lower(), request.form.get("password", "")
+            taken = db.row("SELECT id FROM people WHERE email=?", email)
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 200: wrong = "Check the email address."
+            elif wrong := problem(pw, email): pass
+            elif taken and taken["id"] != p["id"]: wrong = "That email already has an account."
+            else:
+                if not db.run("UPDATE people SET email=?, pw=?, code=NULL WHERE id=? AND code=?", email, generate_password_hash(pw), p["id"], code)[0]: return redirect("/login")
+                log_in(db.row("SELECT * FROM people WHERE id=?", p["id"]))
+                return redirect("/app")
+        work = db.row("SELECT name FROM workspaces WHERE id=?", p["ws"])["name"]
+        return page("Join", Markup('<h1>Join {}</h1><p>Hi {}. You will see it as {}.</p>{}<form method="post">{}{}{}<button>Join</button></form>').format(work, p["name"], ROLES[p["role"]], error(wrong), token(),
+            field("Work email", "email", "email", f("email") or p["email"] or "", autocomplete="email"), field("Choose a password", "password", "password", note="At least 10 characters", minlength=10, autocomplete="new-password")), 400 if wrong else 200)
+
+    @app.route("/people", methods=["GET", "POST"])
+    def people():
+        if (stop := need("crm")): return stop
+        ws, wrong = g.ws["id"], ""
+        if posted():
+            what, p = f("what"), db.row("SELECT * FROM people WHERE id=? AND ws=?", f("id"), ws) if f("id").isdigit() else None
+            if what == "add":
+                if not f("name") or f("role") not in ROLES: wrong = "Give a name and a role."
+                elif db.row("SELECT COUNT(*) n FROM people WHERE ws=?", ws)["n"] >= 100: wrong = "This project already has 100 people."
+                else: flow.add_person(ws, f("name")[:60], f("role"), re.sub(r"^tower\s+", "", f("tower"), flags=re.I)[:40] if f("role") == "engineer" else "")
+            elif p and what == "link" and p["id"] != g.person["id"]:       # the old device or password stops working
+                db.run("UPDATE people SET code=?, chat_id=NULL, pw=NULL, step=NULL WHERE id=?", secrets.token_urlsafe(12), p["id"])
+            elif p and what == "remove" and p["id"] != g.person["id"]:
+                db.run("DELETE FROM messages WHERE person_id=?", p["id"])
+                db.run("DELETE FROM people WHERE id=?", p["id"])
+            if not wrong: return redirect("/people")
+        rows = Markup("")
+        for p in db.rows("SELECT * FROM people WHERE ws=? ORDER BY CASE role WHEN 'engineer' THEN 1 WHEN 'architect' THEN 2 WHEN 'vp' THEN 3 WHEN 'manager' THEN 4 ELSE 5 END, id", ws):
+            role = ROLES[p["role"]] + (f", Tower {p['tower']}" if p["tower"] else "")
+            if p["code"]: how = Markup("<span>Send this link to {} only. It works once.</span><code>{}</code>").format(p["name"], invite(p))
+            else: how = Markup("<span>{}</span>").format("Joined on Telegram" if p["chat_id"] else p["email"] or "")
+            tools = "" if p["id"] == g.person["id"] else Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}">{l}<button class="quiet" name="what" value="remove">Remove</button></form>').format(
+                t=token(), i=p["id"], l="" if p["code"] else Markup('<button class="quiet" name="what" value="link">New link</button>'))
+            rows += Markup("<li><b>{}</b><span>{}</span>{}{}</li>").format(p["name"], role, how, tools)
+        options = Markup("").join(Markup('<option value="{}">{}</option>').format(k, v) for k, v in ROLES.items())
+        return page("People", Markup('<h1>People on {}</h1><p>SiteYes messages the engineer, architect, VP and project manager on Telegram. The CRM team and Sales use this website.</p><ul>{}</ul><h2>Add a person</h2>{}<form method="post">{}<input type="hidden" name="what" value="add">{}<label for="role">Role<select id="role" name="role">{}</select></label><label for="tower">Tower<small>Only for an engineer who handles one tower. Leave empty for all.</small><input id="tower" name="tower" maxlength="40"></label><button>Add person</button></form><p><a href="/app">Go to your stages</a></p>').format(
+            g.ws["name"], rows, error(wrong), token(), field("Name", "name", maxlength=60), options), 400 if wrong else 200)
+
+    @app.route("/account", methods=["GET", "POST"])
+    def account():
+        if (stop := need()): return stop
+        wrong = ""
+        if posted():
+            if too_many("account", 10, 900): wrong = "Too many tries. Please wait 15 minutes."
+            elif not check_password_hash(g.person["pw"], request.form.get("password", "")): wrong = "That is not your current password."
+            elif f("what") == "password":
+                if not (wrong := problem(request.form.get("new", ""), g.person["email"])):
+                    db.run("UPDATE people SET pw=? WHERE id=?", generate_password_hash(request.form["new"]), g.person["id"])
+                    log_in(db.row("SELECT * FROM people WHERE id=?", g.person["id"]))
+                    return redirect("/app")
+            elif f("what") == "delete" and g.role == "crm":
+                flow.delete_workspace(g.ws["id"])
+                session.clear()
+                return page("Deleted", "<h1>Your project is deleted</h1><p>Its stages, photos, certificates and people are gone from SiteYes. Daily backups are overwritten within 7 days.</p>")
+        now = lambda: field("Current password", "password", "password", autocomplete="current-password")
+        remove = Markup('<h2>Delete this project</h2><p>This deletes every stage, photo, certificate and person in {}. It cannot be undone.</p><form method="post">{}<input type="hidden" name="what" value="delete">{}<button class="quiet">Delete project for good</button></form>').format(
+            g.ws["name"], token(), Markup('<label for="dp">Current password<input id="dp" name="password" type="password" required autocomplete="current-password"></label>')) if g.role == "crm" else ""
+        return page("Account", Markup('<h1>Account</h1><p>{}, {}. {}</p><form method="post" action="/logout">{}<button class="quiet">Log out</button></form>{}<h2>Change password</h2><form method="post">{}<input type="hidden" name="what" value="password">{}{}<button>Change password</button></form>{}<p><a href="/app">Go to your stages</a></p>').format(
+            g.person["name"], ROLES[g.role], g.person["email"], token(), error(wrong), token(), now(), field("New password", "new", "password", note="At least 10 characters", minlength=10, autocomplete="new-password"), remove), 400 if wrong else 200)
+
+    @app.get("/privacy")
+    def privacy():
+        ai = "Engineers' short replies and the stage's history, but not photos or certificates, are sent to Anthropic's Claude to choose the next step." if os.environ.get("ANTHROPIC_API_KEY") else "Replies are read by fixed rules on our server. They are not sent to an AI company."
+        return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, Telegram chat numbers, stages, replies, site photos and certificates. Only people in your project can see them.</p><p>Messages to engineers, architects and VPs go through Telegram. {}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai))
+
+    @app.route("/admin", methods=["GET", "POST"])
+    def admin():
+        """For the person who runs the server. Off unless ADMIN_KEY has at least 16 characters."""
+        if len(os.environ.get("ADMIN_KEY", "")) < 16: abort(404)
+        wrong = ""
+        if posted():
+            if too_many("admin", 6, 900) or not admin_ok(request.form.get("key")): wrong = "That key is not right, or there were too many tries."
+            elif f("what") == "backup": return send_file(backup.full(), as_attachment=True, download_name=f"siteyes-{db.today()}.zip")
+            else: return page("Admin", report())
+        return page("Admin", Markup('<h1>Admin</h1>{}<form method="post">{}{}<button name="what" value="numbers">Show numbers</button><button class="quiet" name="what" value="backup">Download a full backup</button></form>').format(error(wrong), token(), field("Admin key", "key", "password", autocomplete="off")), 400 if wrong else 200)
+
+def report():
+    n = lambda sql: db.row("SELECT COUNT(*) n FROM " + sql)["n"]
+    table = [("Projects signed up", n("workspaces WHERE sample=0")), ("Sample projects now", n("workspaces WHERE sample=1")), ("Real stages", n("stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0"))]
+    return Markup("<h1>Numbers</h1><table>{}</table>").format(Markup("").join(Markup("<tr><th>{}</th><td>{}</td></tr>").format(k, v) for k, v in table))
