@@ -74,3 +74,26 @@ def test_the_demand_is_the_stages_share_of_the_flat_price(ws):
 def test_a_full_price_is_never_shown_as_the_demand(ws):
     amount, _, notes = one(ws, ["Flat price (cr)", "Flats"], 1, 18); assert amount == 0 and "no share" in notes[0]
     amount, _, notes = one(ws, ["Flat price (cr)", "Share %"], 1, 10); assert amount == 0 and "no number of flats" in notes[0]
+
+def test_the_last_upload_can_be_undone_later_without_losing_work(ws, sid):
+    from siteyes import talk
+    assert excel.last(ws) is None
+    db.run("UPDATE stages SET status='planned' WHERE id=?", sid)
+    rows = [["C", f"{n}th floor slab", FAR] for n in (4, 5, 6, 7)]
+    excel.load(ws, "p.xlsx", book(["Tower", "Milestone", "Planned Date"], *rows, ["B", "7th floor slab", FAR])); up = excel.last(ws); assert (up["added"], up["moved"]) == (4, 1)
+    ids = [s["id"] for s in db.rows("SELECT id FROM stages WHERE tower='C' ORDER BY id")]
+    flow.act(ws, ids[0], "crm", "ask"); flow.act(ws, ids[0], "siteyes", "delay", plan=db.day(5), words="labour short")       # planned again, but he has replied
+    from siteyes import calls; calls.log(flow.stage(ws, ids[1]), "Asha", "all fine")
+    flow.act(ws, sid, "crm", "plan", plan=db.day(9))
+    up = excel.last(ws); assert (up["added"], up["moved"]) == (2, 0)
+    assert excel.undo(ws) == 2 and flow.stage(ws, sid)["plan"] == db.day(9), "a date changed since then stays"
+    assert [s["id"] for s in db.rows("SELECT id FROM stages WHERE tower='C' ORDER BY id")] == ids[:2] and excel.last(ws) is None
+
+def test_a_removed_stage_is_not_counted_as_worked_on(ws):
+    excel.load(ws, "p.xlsx", book(["Tower", "Milestone", "Planned Date"], ["C", "Plinth", FAR], ["C", "Brickwork", FAR])); flow.remove(ws, 1)
+    assert excel.last(ws)["added"] == 1 and excel.undo(ws) == 0
+
+def test_dates_far_away_show_the_year():
+    assert db.nice(db.day(20)).count(" ") == 1 and db.nice(db.day(400)).endswith(db.day(400)[:4])
+    from siteyes import rules
+    assert rules.read("finish by 10-Jan-2030")[1] == datetime.date(2030, 1, 10) and rules.read("slab by Feb 3 2030")[1] == datetime.date(2030, 2, 3) and rules.read("by " + db.nice(db.day(300)))[1].isoformat() == db.day(300)

@@ -84,4 +84,8 @@ def now(): return datetime.now(IST)
 def stamp(): return now().strftime("%Y-%m-%d %H:%M")
 def today(): return now().date()
 def day(n, start=None): return ((date.fromisoformat(start) if start else today()) + timedelta(days=n)).isoformat()
-def nice(d): return f"{date.fromisoformat(d[:10]).day} {date.fromisoformat(d[:10]).strftime('%b')}" if d else ""
+def nice(d):
+    """"7 Jan", with the year when it is more than half a year away."""
+    if not d: return ""
+    x = date.fromisoformat(d[:10])
+    return f"{x.day} {x.strftime('%b')}" + (f" {x.year}" if abs((x - today()).days) > 180 else "")

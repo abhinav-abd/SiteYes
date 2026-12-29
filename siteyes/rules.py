@@ -72,11 +72,11 @@ def find_date(text, future):
     now, sign = db.today(), 1 if future else -1
     if m := re.search(r"\b(\d{4})-(\d\d)-(\d\d)\b", text):
         return _make(*map(int, m.groups()))
-    if m := re.search(r"\b(\d{1,2})(?:st|nd|rd|th|ko)?[ \-]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*", text) or \
-            re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* (\d{1,2})\b", text):
-        a, b = m.groups()
+    if m := re.search(r"\b(\d{1,2})(?:st|nd|rd|th|ko)?[ \-]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:[ ,\-]+(20\d\d))?\b", text) or \
+            re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* (\d{1,2})(?:[ ,]+(20\d\d))?\b", text):
+        a, b, year = m.groups()
         d, mon = (int(a), MONTHS[b]) if a.isdigit() else (int(b), MONTHS[a])
-        return _near(d, mon, future)
+        return _make(int(year), mon, d) if year else _near(d, mon, future)
     if m := re.search(r"\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b", text):
         d, mon, y = m.groups()
         return _make(int(y) + (2000 if int(y) < 100 else 0), int(mon), int(d)) if y else _near(int(d), int(mon), future)

@@ -82,7 +82,7 @@ def state(**more):
                 chats[p["role"] + "_step"] = p["step"]
                 asked = p["step"] in (*form.STEPS, "units") and db.row("SELECT * FROM stages WHERE id=? AND ws=?", p["stage_id"], w["id"])
                 chats["quick"] = {"stage": asked["id"], "buttons": form.buttons(asked, p["step"])} if asked else None
-    return jsonify(**more, today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "hear": calls.can_hear(), "pics": SAMPLE_PICS if w["sample"] else [],
+    return jsonify(**more, today=db.today().isoformat(), items=items, chats=chats, me={"upload": excel.last(w["id"]) if g.role == "crm" else None, "sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "hear": calls.can_hear(), "pics": SAMPLE_PICS if w["sample"] else [],
                        "told": bool(db.row("SELECT 1 FROM feedback WHERE ws=?", w["id"])), "why": [{"kind": k, "n": n} for k, n in sorted(Counter(k for d in db.rows("SELECT kind FROM delays WHERE ws=? AND kind IS NOT NULL", w["id"]) for k in d["kind"].split(",")).items(), key=lambda x: (-x[1], x[0]))],
                        "todo": [] if w["sample"] or g.role != "crm" else door.todo(w["id"], g.person)})
 
@@ -226,6 +226,15 @@ def create_app():
         price, share, flats = worth({**b, "flats": len(units) or b.get("flats")})
         try: flow.add_stage(g.ws["id"], tower, name, flow.past(b.get("plan"), "planned date").isoformat(), flats=flats, price=price, share=share, units=units)
         except sqlite3.IntegrityError: raise Refused("That stage is already on your list.")
+        return state()
+
+    @app.post("/api/stage/remove")
+    def remove():
+        if g.role != "crm": raise Refused("Only the CRM team can do that.")
+        s = flow.stage(g.ws["id"], sid())
+        p = talk.contact(s) if s["status"] == "manager" else None
+        flow.remove(g.ws["id"], s["id"])
+        if p: talk.tell(p, f"You can ignore {flow.title(s)}. The CRM team took it off the list.")
         return state()
 
     @app.post("/api/upload")
