@@ -27,6 +27,20 @@ def clean(text):
         text = text.replace(k, v)
     return re.sub(r"\s+", " ", text).strip()
 
+START = r"\b(resum\w*|restart\w*|start(s|ed|ing)?|begin\w*|began|shuru|suru|chalu)\b"
+ENDS = r"\b(finish\w*|complet\w*|done|ready|slab|cast\w*|ho ?ja\w*|ho ?gaya|pura|poora|khatam|zal[ea])\b"
+
+def about_finish(t):
+    """Only the parts of a reply that can hold the finish date. "Resume on 5 Jan and finish by 7 Jan" is about 7 Jan."""
+    parts = [x for x in re.split(r"[;,/]\s|\.\s|\b(?:and|then|but|aur|phir|ani)\b|(?=\b(?:finish|complet))", t) if x and x.strip()]
+    dated = [x for x in parts if find_date(x, True)]
+    starts = [x for x in dated if re.search(START, x) and not re.search(ENDS, x)]
+    ends = [x for x in dated if x not in starts and re.search(ENDS, x)]
+    if len(dated) > 1 and ends: return ends[-1]
+    if not starts: return t
+    # "start on 5 Jan, 2 days work" does not say when it ends, so leave the length out and ask
+    return ", ".join(x for x in parts if x not in starts and not re.search(LENGTH, x))
+
 def find_date(text, future):
     """future decides what 'kal' (yesterday or tomorrow) and a bare weekday mean."""
     now, sign = db.today(), 1 if future else -1
@@ -73,23 +87,27 @@ def read(text, hint=None):
     """Returns (kind, date): kind is finished, later, blocked or None."""
     t = clean(text)
     if not t: return None, None
+    end = about_finish(t)
     if hint == "why": return "blocked", None
     # a delay with a date is a new date, even when a reason comes with it. "Late, but cast yesterday" is finished
     late, done_late = re.search(LATE, t), False
     if late and re.search(DONE, t) and not re.search(NOT, t) and not re.search(FUTURE, t) and not re.search(LENGTH, t):
         if not re.search(r"\b(cast(ed)?|done|finished|completed|pura|poora|zal[ea])\b", t): return None, None
         done_late = True
-    elif late and (when := find_date(t, True)): return "later", when
+    elif late and (when := find_date(end, True)): return "later", when
     if re.search(BLOCK, t):
-        when = find_date(t, True) if re.search(FUTURE, t) else None
+        when = find_date(end, True) if re.search(FUTURE, t) else None
         return ("later", when) if when else ("blocked", None)
     if late and not done_late: return "later", None
     unfinished = re.search(NOT, t)
     if hint == "when" or unfinished or (re.search(FUTURE, t) and not re.search(r"\b(ho ?gaya|hogaya|cast hua|done|finished|completed|zal[ea])\b", t)):
-        when = find_date(t, True)
+        when = find_date(end, True)
         return ("later", when) if when or unfinished or hint == "when" or re.search(FUTURE, t) else (None, None)
-    if re.search(DONE, t): return "finished", find_date(t, False)
-    if when := find_date(t, False): return "finished" if when <= db.today() else "later", when
+    if re.search(DONE, t): return "finished", find_date(end, False)
+    if when := find_date(end, False):
+        if when < db.today() - timedelta(days=180): when = find_date(end, True)       # "7 Jan" typed in December is next month
+        return "finished" if when <= db.today() else "later", when
+    if end != t and not re.search(r"\b(started|began|resumed|restarted)\b", t): return "later", None       # only when work resumes
     return None, None
 
 def number(text):

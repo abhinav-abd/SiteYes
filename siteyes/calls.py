@@ -13,7 +13,7 @@ SYSTEM = f"""A person from a builder's CRM team called the project manager about
 Call log_call once. summary: at most 2 short plain English sentences with only what was said: status, date, reason, who does what next. Never add or guess anything.
 action, about this stage only:
 {chr(10).join(f'- {k}: {v}' for k, v in ACTIONS.items())}
-"kal" is tomorrow for future work. Dates are YYYY-MM-DD. If two dates are given for this stage, use the last one agreed. {agent.DATA}"""
+"kal" is tomorrow for future work. Dates are YYYY-MM-DD. date is the day the work finishes, not the day it resumes. If two dates are given for this stage, use the last one agreed. {agent.DATA}"""
 TOOL = {"name": "log_call", "description": "Record the call.", "input_schema": {"type": "object", "properties": {"summary": {"type": "string"},
     "action": {"type": "string", "enum": list(ACTIONS)}, "date": {"type": "string"}, "why": {"type": "string"}}, "required": ["summary", "action"]}}
 
