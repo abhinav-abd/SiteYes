@@ -2,11 +2,11 @@
 import csv, io, json, re, zipfile
 from datetime import date, datetime, timedelta
 from openpyxl import load_workbook
-from . import db, flow
+from . import db, flow, stages
 from .flow import Refused
 
 # price is what the flats cost in full. amount is the demand for that stage only
-COLUMNS = {"share": r"^(?!.*(complet|progress|done|cumul)).*(%|percent|\bshare\b|\bclp$)", "price": r"^(?!.*(demand|due|date)).*(price|\bvalue\b|\bcost\b|agreement (amount|amt))", "tower": r"tower|block|wing|building", "stage": r"stage|milestone|activity|work|slab", "date": r"plan|date|target|finish|due", "amount": r"amount|amt|demand|₹|\brs\b", "flats": r"flat|unit"}
+COLUMNS = {"share": r"^(?!.*(complet|progress|done|cumul)).*(%|percent|\bshare\b|\bclp$)", "price": r"^(?!.*(demand|due|date)).*(price|\bvalue\b|\bcost\b|agreement (amount|amt))", "tower": r"tower|block|wing|building", "stage": r"stage|milestone|activity|work|slab", "date": r"plan|date|target|finish|due", "units": r"(flat|unit)s? ?(no|num|list)", "amount": r"amount|amt|demand|₹|\brs\b", "flats": r"flat|unit"}
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 MOST = 200
 
@@ -79,13 +79,15 @@ def load(ws, name, data):
 
 def add(ws, rows, top, at):
     """Adds what it can and explains every row it could not add. A stage already in progress is never changed."""
-    old = {(s["tower"].lower(), s["name"].lower()): s for s in db.rows("SELECT * FROM stages WHERE ws=?", ws)}
+    old = {(s["tower"].lower(), n.lower()): s for s in db.rows("SELECT * FROM stages WHERE ws=?", ws) for n in {s["name"], s["plan_name"] or s["name"]}}
     cell = lambda r, k: r[at[k]] if k in at and at[k] < len(r) else None
     new, moved, skipped, seen, room = [], [], [], set(), min(MOST, 500 - len(old))
     for n, r in enumerate(rows[top + 1:], top + 2):
         if not any(text(c) for c in r): continue
         tower = re.sub(r"^(tower|block|wing|building)\s*", "", text(cell(r, "tower")), flags=re.I)[:40]
         stage = text(cell(r, "stage"))[:80]
+        if stage and not stages.on_site(stage):
+            skipped.append(f"Row {n}, {stage}: {stages.NO_SITE_WORK}"); continue
         if not tower or not stage:
             skipped.append(f"Row {n}: no {'stage' if tower else 'tower'}"); continue
         label, key, plan = f"Row {n}, Tower {tower}, {stage}", (tower.lower(), stage.lower()), day(cell(r, "date"))
@@ -98,14 +100,16 @@ def add(ws, rows, top, at):
         elif len(new) >= room: skipped.append(f"Row {n} onwards: only {room} stages can be added at once"); break
         else:
             flats = re.match(r"\d+", text(cell(r, "flats")))
-            flats, title = min(5000, int(flats[0])) if flats else 0, lambda k: text(cell(rows[top], k))
+            units = stages.flats(cell(r, "units"))
+            flats = flats or (re.match(r"\d+", text(cell(r, "units"))) if not units else None)
+            flats, title = len(units) or (min(5000, int(flats[0])) if flats else 0), lambda k: text(cell(rows[top], k))
             amount, price, share = crore(cell(r, "amount"), title("amount")), crore(cell(r, "price"), title("price")), percent(cell(r, "share"))
             one = re.search(r"flat|unit|avg|average", title("price"), re.I)         # the price of one flat, not of all of them
             if price and not amount and (why := "no share (%)" if not share else "no number of flats" if one and not flats else ""): skipped.append(f"{label}: added, but with no amount, because it has {why}")
             price = price * (flats if one else 1)
-            new.append((tower, stage, plan.isoformat(), amount, flats, 0 if amount else price, 0 if amount else share))
+            new.append((tower, stage, plan.isoformat(), amount, flats, 0 if amount else price, 0 if amount else share, units))
         seen.add(key)
-    ids = [flow.add_stage(ws, t, s, p, a, f, price=full, share=share) for t, s, p, a, f, full, share in new]
+    ids = [flow.add_stage(ws, t, s, p, a, f, price=full, share=share, units=units) for t, s, p, a, f, full, share, units in new]
     back = [{k: s[k] for k in ("id", "plan", "ask_on", "status")} for s, _ in moved]
     for s, plan in moved: flow.act(ws, s["id"], "crm", "plan", plan=plan)
     db.run("UPDATE workspaces SET undo=? WHERE id=?", json.dumps({"added": ids, "moved": back}) if ids or back else None, ws)
@@ -126,4 +130,4 @@ def undo(ws):
 def sample():
     """A small plan with two mistakes in it, to show what happens."""
     f = lambda n: (db.today() + timedelta(days=n)).strftime("%d %b %Y")
-    return "\n".join(["Project plan,,,,,", "Tower,Stage,Planned finish,Flat price (cr),Flats sold,Share %", f"C,2nd floor slab,{f(27)},1,12,10", f"C,3rd floor slab,{f(45)},1,12,10", f"D,14th floor slab,{f(1)},1,24,10", "A,10th floor slab,,1.05,20,10", f"B,7th floor slab,{f(3)},1.05,18,10"]).encode()
+    return "\n".join(["Project plan,,,,,,", "Tower,Stage,Planned finish,Flat price (cr),Flats sold,Share %,Flat numbers", f"C,Booking,{f(1)},1,12,10,", f"C,2nd floor slab,{f(27)},1,12,10,", f"C,2nd floor brickwork,{f(45)},1,4,5,201-204", f"D,14th floor slab,{f(1)},1,24,10,", "A,10th floor slab,,1.05,20,10,", f"B,7th floor slab,{f(3)},1.05,18,10,"]).encode()

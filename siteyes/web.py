@@ -2,7 +2,7 @@
 import os, re, secrets, sqlite3, time
 from collections import Counter, defaultdict, deque
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
-from . import backup, calls, db, door, events, excel, flow, form, mail, talk
+from . import backup, calls, db, door, events, excel, flow, form, stages, mail, talk
 from .flow import Refused
 
 SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
@@ -35,18 +35,18 @@ def floor_of(name):
 def new_sample():
     ws = flow.new_workspace("Sample project", sample=True)
     for name, role in (("You", "crm"), ("Dev", "manager"), ("Sunny", "sales")): flow.add_person(ws, name, role)
-    def seed(tower, name, plan, amount, flats, photos=False, **more):
-        sid = flow.add_stage(ws, tower, name, plan, flats=flats, price=amount * 10, share=10)       # 10% of the flats' price
+    def seed(tower, name, plan, amount, flats, photos=False, units=(), **more):
+        sid = flow.add_stage(ws, tower, name, plan, flats=flats, price=amount * 10, share=10, units=units)       # 10% of the flats' price
         if more: db.run(f"UPDATE stages SET {','.join(k + '=?' for k in more)} WHERE id=?", *more.values(), sid)
         if photos:
             for n in range(4): db.run("INSERT INTO photos(stage_id,round,file_id) VALUES(?,1,'sample')", sid)
         return sid
     d = db.day
     ready = seed("B", "7th floor slab", d(-1), 1.9, 18, True, status="crm", due=d(1), finished=d(-1), cert_no="AC-042", cert_file="sample")
-    seed("A", "9th floor slab", d(2), 2.1, 20)
+    seed("A", "3rd floor flooring", d(2), .4, 4, units=("301", "302", "303", "304"))
     late = seed("E", "4th floor slab", d(-1), 1.2, 16, status="manager", due=d(-1), quiet_since=d(-1) + " 09:00", alerted=db.stamp())
     seed("B", "8th floor slab", d(22), 1.9, 18, locked=1)
-    raised = seed("C", "1st floor slab", d(-13), .8, 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", raised_at=d(-9))
+    raised = seed("C", "Plinth", d(-13), .8, 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", raised_at=d(-9))
     db.run("DELETE FROM history WHERE ws=?", ws)
     db.run("INSERT INTO delays(ws,stage_id,at,old,new,kind,words) VALUES(?,?,?,?,?,'drawings','Drawings came late from the architect')", ws, late, d(-9) + " 10:20", d(-8), d(-1))
     for sid, steps in ((ready, ((-4, "11:00", "SiteYes", "ask", f"Reply by {db.nice(d(-3))}"), (-1, "17:40", "SiteYes", "finish", f"Finished {db.nice(d(-1))}"))),
@@ -66,7 +66,7 @@ def state(**more):
         moves = db.rows("SELECT * FROM delays WHERE stage_id=? ORDER BY id", s["id"])
         real = [m for m in moves if m["new"]]
         logged = db.rows("SELECT * FROM calls WHERE stage_id=? ORDER BY id DESC LIMIT 10", s["id"])
-        items.append({"id": s["id"], "t": s["tower"], "n": n or 1, "nf": not n, "m": flow.title(s), "amt": s["amount"], "price": s["price"], "share": s["share"], "flats": s["flats"], "plan": s["plan"], "askon": s["ask_on"], "lock": bool(s["locked"]),
+        items.append({"id": s["id"], "t": s["tower"], "n": n or 1, "nf": not n, "frame": stages.kind(s["name"]) in ("slab", "base", None), "whole": not n and stages.kind(s["name"]) not in ("slab", "base"), "units": s["units"], "shots": stages.labels(s["name"]), "m": flow.title(s), "amt": s["amount"], "price": s["price"], "share": s["share"], "flats": s["flats"], "plan": s["plan"], "askon": s["ask_on"], "lock": bool(s["locked"]),
                       "st": s["status"], "due": s["due"], "fin": s["finished"], "cert": s["cert_no"], "raised": s["raised_at"], "why": s["blocked"], "back": s["sent_back"],
                       "q": s["question"], "hascert": bool(s["cert_file"]), "alert": bool(s["alerted"]) and s["status"] == "manager", "since": s["quiet_since"], "pm": p and p["name"], "phone": p and p["phone"],
                       "done": s["done_on"], "certpdf": (s["cert_file"] or "").endswith(".pdf"),
@@ -80,7 +80,7 @@ def state(**more):
             if p["role"] in CHAT_ROLES:
                 chats[p["role"]] = db.rows("SELECT mine,text,photos,stage_id stage FROM messages WHERE person_id=? ORDER BY id DESC LIMIT 40", p["id"])[::-1]
                 chats[p["role"] + "_step"] = p["step"]
-                asked = p["step"] in form.STEPS and db.row("SELECT * FROM stages WHERE id=? AND ws=?", p["stage_id"], w["id"])
+                asked = p["step"] in (*form.STEPS, "units") and db.row("SELECT * FROM stages WHERE id=? AND ws=?", p["stage_id"], w["id"])
                 chats["quick"] = {"stage": asked["id"], "buttons": form.buttons(asked, p["step"])} if asked else None
     return jsonify(**more, today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "hear": calls.can_hear(), "pics": SAMPLE_PICS if w["sample"] else [],
                        "told": bool(db.row("SELECT 1 FROM feedback WHERE ws=?", w["id"])), "why": [{"kind": k, "n": n} for k, n in sorted(Counter(k for d in db.rows("SELECT kind FROM delays WHERE ws=? AND kind IS NOT NULL", w["id"]) for k in d["kind"].split(",")).items(), key=lambda x: (-x[1], x[0]))],
@@ -220,8 +220,11 @@ def create_app():
         if tower.lower().startswith("tower "): tower = tower[6:].strip()
         if not tower or not name: raise Refused("Give the tower and the stage.")
         if db.row("SELECT COUNT(*) n FROM stages WHERE ws=?", g.ws["id"])["n"] >= 500: raise Refused("This project already has 500 stages.")
-        price, share, flats = worth(b)
-        try: flow.add_stage(g.ws["id"], tower, name, flow.past(b.get("plan"), "planned date").isoformat(), flats=flats, price=price, share=share)
+        if not stages.on_site(name): raise Refused(f"{name}: {stages.NO_SITE_WORK}.")
+        units = stages.flats(b.get("units"))
+        if b.get("units") and not units: raise Refused("Type at least two flat numbers, like 401-404, or leave it empty.")
+        price, share, flats = worth({**b, "flats": len(units) or b.get("flats")})
+        try: flow.add_stage(g.ws["id"], tower, name, flow.past(b.get("plan"), "planned date").isoformat(), flats=flats, price=price, share=share, units=units)
         except sqlite3.IntegrityError: raise Refused("That stage is already on your list.")
         return state()
 

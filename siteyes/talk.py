@@ -36,7 +36,7 @@ def announce(s, intro=""):
     when = f"Please reply by {db.nice(s['due'])}." if s["due"] and s["due"] >= db.today().isoformat() else "Please reply today."
     start = (intro + "\n" if intro else "") + (f"Sent back by the CRM team: {s['sent_back']}\n" if s["sent_back"] else "")
     if s["done_on"]:        # he already said it is finished, so ask only for what is left
-        question, buttons = rules.next_question(len(flow.photos(s)), s["cert_file"], s["done_on"])
+        question, buttons = rules.next_question(len(flow.photos(s)), flow.cert_ok(s), s["done_on"], s["name"])
         text = f"{start}{title(s)}: {question}"
     else: text, buttons = f"{start}Is {title(s)} finished?\n{when}", (("Finished", "fin"), ("Not finished", "when"), ("Blocked", "why"))
     if p and (p["chat_id"] or sample(s["ws"])):
@@ -84,6 +84,7 @@ def tap(p, s, what):
     if what == "fin":
         said(p, s, "Finished")
         step(p, None, s["id"])
+        if flats.open_(s): return flats.ask(p, s)
         if s["done_on"]: return settle(p, s["id"])
         return tell(p, rules.next_question(0, None, None)[0], s, press(s, rules.WHEN))
     if what in ("d0", "d1"):
@@ -131,6 +132,11 @@ def settle(p, sid, latest=""):
     """After his photos, files and words are in, choose one next action and do it."""
     s = db.row("SELECT * FROM stages WHERE id=?", sid)
     if not s or s["status"] != "manager": return None
+    if flats.open_(s):      # which flats, before anything else about finished work
+        done = rules.read(latest)[0] == "finished" and rules.read(latest)
+        if done and done[1] and done[1] <= db.today(): db.run("UPDATE stages SET done_on=? WHERE id=?", done[1].isoformat(), sid)
+        if done and flats.named(s, latest): return flats.settle(p, flow.stage(s["ws"], sid), flats.named(s, latest))
+        if done or not latest and flow.photos(s): return flats.ask(p, s)
     choice = agent.decide(p, s, latest)
     if choice["action"] == "move_date" or choice.get("form"): choice["words"] = latest
     events.track(s["ws"], "agent_action", action=choice["action"], by=choice["by"])
@@ -148,7 +154,7 @@ def carry_out(p, s, choice):
         if choice.get("date"): db.run("UPDATE stages SET done_on=? WHERE id=?", choice["date"], sid)
         s = flow.stage(ws, sid)
         db.run("UPDATE stages SET ask_key=? WHERE id=?", f"{agent.asked(s) + 1}:{agent.progress(s)}", sid)
-        if s["done_on"] and len(flow.photos(s)) >= flow.PHOTOS_NEEDED and not s["cert_file"]: step(p, "cert", sid)       # the next picture is the certificate
+        if s["done_on"] and len(flow.photos(s)) >= flow.PHOTOS_NEEDED and not flow.cert_ok(s): step(p, "cert", sid)       # the next picture is the certificate
         elif p["step"] == "cert": step(p, None)
         if choice.get("form"):      # it is late, but he did not say until when
             d, why = form.sofar(s), flow.cause(choice["words"])
@@ -166,20 +172,21 @@ def carry_out(p, s, choice):
         if now["restart"] and now["restart"] != "now" and now["restart"] > s["plan"]: form.put(s, restart=None)       # an old start date that no longer fits
         now = flow.last_delay(sid)
         alert(s, " ".join(x for x in (f"{title(s)} is delayed. Was {db.nice(old)}, now {db.nice(s['plan'])}.", form.words(now["words"]) or flow.causes(now["kind"]), form.starts(now["restart"])) if x))
-        mail.queue(s, "DELAYED", now, latest or words, wait=not now["restart"])
+        mail.queue(s, "DELAYED", now, latest or words)
         form.ask(p, s, f"Noted: {title(s)}, new date {db.nice(s['plan'])}. The CRM team can see it, and I will ask you again on that day.")
     elif kind == "ready":
+        if flats.open_(s): return flats.ask(p, s)
         s = act(ws, sid, "siteyes", "finish", finished=choice["date"])
         step(p, None)
-        alert(s, f"{title(s)} is ready for demand.{money(s)} The photos and certificate are in SiteYes.")
+        alert(s, f"{title(s)} is ready for demand.{money(s)} The photos{' and certificate' if s['cert_file'] else ''} are in SiteYes.")
         mail.queue(s, "READY")
-        tell(p, f"Thank you. Finished {db.nice(s['finished'])}. The CRM team can raise the demand. If that date is wrong, tell them.", s)
+        tell(p, f"Thank you. Finished {db.nice(s['finished'])}. The CRM team can raise the demand. If that date is wrong, tell them." + ("\nPlease send the architect's certificate here when you have it." if (later := not s["cert_file"] and flow.cert_rule(ws) == "later") else ""), s)
+        if later: step(p, "cert", sid)
     elif kind == "blocked":
         s = act(ws, sid, "siteyes", "block", why=choice["why"], kind=choice.get("kind"))
-        step(p, "more", sid)
         alert(s, f"{title(s)} is blocked: {s['blocked']}.{money(s)}")
         mail.queue(s, "BLOCKED", {"kind": flow.last_delay(sid)["kind"]}, s["blocked"])
-        tell(p, "Told the CRM team. When you have a new date, type it here.", s)
+        if not choice.get("ticking"): form.ask(p, s, "Told the CRM team.")
     elif kind == "ask_crm":
         db.run("UPDATE stages SET question=?, ask_key=NULL WHERE id=?", choice["question"][:300], sid)
         alert(s, f"{title(s)}: SiteYes is not sure what to do. {choice['question']}")
@@ -221,4 +228,4 @@ def nobody(s, p):
     mail.queue(s, "NO REPLY", note=f"No reply from {name} for 1 day. Please call{' ' + p['phone'] if p and p['phone'] else ''}")
     alert(s, f"No reply from {name} for 1 day about {title(s)}.{money(s)}\nPlease call{' ' + p['phone'] if p and p['phone'] else ''}. After the call, reply to this message with a voice note or a short text. I will log it and update the stage.")
 
-from . import agent, form   # last, because they use this module
+from . import agent, flats, form   # last, because they use this module

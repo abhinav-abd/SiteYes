@@ -74,7 +74,7 @@ const top = $('f' + (START + ADD - 1)), edge = $('edge').firstElementChild;
 const set = (on) => {
   $('story').classList.toggle('yes', on); top.classList.toggle('wait', !on); top.classList.toggle('go', on); edge.style.transition = 'fill .7s'; edge.setAttribute('fill', on ? '#0f4a34' : 'var(--orange)');
   $('ask').textContent = on ? 'Raised for 18 flats' : 'Is the demand raised in your CRM?';
-  $('say').textContent = on ? 'This floor is off your list. SiteYes moves on to the next one.' : 'Tower B, 7th floor slab. 18 flats are waiting on your yes.';
+  $('say').textContent = on ? 'This stage is off your list. SiteYes moves on to the next one.' : 'Tower B, 7th floor slab. 18 flats are waiting on your yes.';
   $('go').hidden = on; $('more').hidden = !on; $('undo').hidden = !on; (on ? $('undo') : $('go')).focus({ preventScroll: true });
   if (on) count(1.9, '₹1.9 cr'); else { cancelAnimationFrame(timer); $('sum').textContent = '₹1.9 cr'; }
 };

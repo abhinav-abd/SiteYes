@@ -1,15 +1,15 @@
 """A delay, one question at a time: the reason, when work starts again, when it finishes. It needs no AI.
 Before a finish date is known the answers wait in the stage's draft. After that they live on the delay itself."""
 import json, re
-from . import db, events, flow, rules, talk
+from . import db, events, flats, flow, rules, talk
 from .flow import title
 
 STEPS = ("cause", "restart", "finish", "change", "confirm", "more")       # what he was asked last. "more" means nothing is open, but he may add details
 REASONS = (("Material", "c-material"), ("Labour", "c-labour"), ("Drawings", "c-drawings"), ("Other", "c-other"))
-RESTART = (("Already working", "r-0"), ("Tomorrow", "r-1"), ("In 3 days", "r-3"))
-CHECK = (("Correct", "ok"), ("Change", "change"))
+RESTART = (("Tomorrow", "r-1"), ("In 3 days", "r-3"), ("Not sure yet", "r-x"))       # asked only when work has stopped
+CHECK = (("Change", "change"),)
 CHANGE = (("Reason", "g-cause"), ("Start date", "g-restart"), ("Finish date", "g-finish"))
-TAPS = ("c-", "r-", "e-", "g-", "ok", "change")
+TAPS = ("c-", "r-", "e-", "g-", "u-", "change")
 
 def kinds(*texts):
     """Joins lists like "material,labour" in one fixed order, or None."""
@@ -38,6 +38,7 @@ def starts(restart): return "" if not restart else "Work is going on." if restar
 
 def buttons(s, step):
     """(label, what it does) for the question he was asked."""
+    if step == "units": return flats.buttons(s)
     d = sofar(s)
     if step == "cause": return [("✓ " + t if k[2:] in (d.get("kind") or "").split(",") else t, k) for t, k in REASONS] + [("Done", "c-done")]
     if step == "finish": return [(f"{db.nice(day)} ({n})", f"e-{k}") for k, n, day in ((2, "2 days", after(d, 2)), (7, "1 week", after(d, 7)))]
@@ -60,11 +61,11 @@ def ask(p, s, lead=""):
     s = fresh(s); d = sofar(s)
     restart, finish = d.get("restart"), d.get("finish")
     if not d.get("kind"): return put_question(p, s, "cause", lead)
-    if not restart: return put_question(p, s, "restart", lead)
+    if not restart and s["status"] == "blocked": return put_question(p, s, "restart", lead)
     if not finish: return put_question(p, s, "finish", lead)
-    if restart != "now" and restart > finish: return put_question(p, s, "finish", f"Work starts {db.nice(restart)}, but the planned finish is {db.nice(finish)}.")
+    if restart and restart != "now" and restart > finish: return put_question(p, s, "finish", f"Work starts {db.nice(restart)}, but the planned finish is {db.nice(finish)}.")
     talk.step(p, "confirm", s["id"])
-    talk.tell(p, f"Noted: {title(s)}, new date {db.nice(finish)}.\nReason: {flow.causes(d['kind']).lower()}.\n{starts(restart)}\nThe CRM team can see it, and I will ask you again on {db.nice(finish)}. Is this right? To add details, type them here.",
+    talk.tell(p, f"Noted: {title(s)}, new date {db.nice(finish)}.\nReason: {flow.causes(d['kind']).lower()}.\n{starts(restart) + chr(10) if restart else ''}The CRM team can see it, and I will ask you again on {db.nice(finish)}. To add details, type them here.",
               s, talk.press(s, CHECK))
 
 def alert(s):
@@ -76,15 +77,16 @@ def filling(p, s): return s["status"] == "manager" and (s["draft"] or p["step"] 
 def tap(p, s, what):
     s = fresh(s)
     late = s["status"] == "planned" and (flow.last_delay(s["id"]) or {}).get("new")
+    if what.startswith("u-"): return flats.tap(p, s, what[2:])
     if what.startswith("c-"): return tick(p, s, what[2:])
-    if what not in [k for x in ("restart", "finish", "confirm", "change") for _, k in buttons(s, x)] or not (late or filling(p, s) and what[0] in "re"): return talk.tell(p, "This stage has already moved on.", s)
+    if what not in [k for x in ("restart", "finish", "confirm", "change") for _, k in buttons(s, x)] or not (late or (filling(p, s) or s["status"] == "blocked") and what[:2] in ("r-", "e-")): return talk.tell(p, "This stage has already moved on.", s)
     label = next(t for x in ("restart", "finish", "confirm", "change") for t, k in buttons(s, x) if k == what)
     talk.said(p, s, label)
+    if what == "r-x":
+        talk.step(p, "more", s["id"])
+        return talk.tell(p, "Thank you. When you know, type the date here." if s["status"] == "blocked" else "Noted. To add details, type them here.", s)
     if what.startswith("r-"): return started(p, s, "now" if what == "r-0" else db.day(int(what[2:])))
     if what.startswith("e-"): return commit(p, s, after(sofar(s), int(what[2:])))
-    if what == "ok":
-        talk.step(p, "more", s["id"])
-        return talk.tell(p, f"Thank you. I will ask you again on {db.nice(s['plan'])}.", s)
     put_question(p, s, what if what == "change" else what[2:])
 
 def tick(p, s, kind):
@@ -93,7 +95,7 @@ def tick(p, s, kind):
         if kind == "done": return talk.tell(p, "Tick at least one reason, or type it.", s)
         talk.said(p, s, kind.title())
         events.track(s["ws"], "manager_replied")
-        talk.carry_out(p, s, {"action": "blocked", "why": kind.title(), "kind": kind, "reason": "The project manager tapped the reason."})
+        talk.carry_out(p, s, {"action": "blocked", "why": kind.title(), "kind": kind, "reason": "The project manager tapped the reason.", "ticking": True})
         talk.step(p, "cause", s["id"])
         return talk.tell(p, "You can tick more than one reason, then tap Done.", fresh(s))
     if s["status"] not in ("planned", "blocked", "manager") or s["status"] != "manager" and not flow.last_delay(s["id"]): return talk.tell(p, "This stage has already moved on.", s)
@@ -104,9 +106,7 @@ def tick(p, s, kind):
     if not chosen: return talk.tell(p, "Tick at least one reason, or type it.", s)
     talk.said(p, s, "Done")
     if s["status"] != "manager": alert(s)
-    if s["status"] != "blocked": return ask(p, s)
-    talk.step(p, "more", s["id"])
-    talk.tell(p, f"Noted: {flow.causes(','.join(chosen)).lower()}. To add details, type them here.", s)
+    ask(p, s)
 
 def started(p, s, restart):
     put(s, restart=restart)
@@ -126,11 +126,12 @@ def commit(p, s, finish, latest=""):
 
 def typed(p, text):
     """He typed while a delay is being asked about. Returns True when that was an answer or a detail, and False when it is other news."""
+    if p["step"] == "units": return flats.typed(p, text)
     if p["step"] not in STEPS or not text: return False
     s, step = db.row("SELECT * FROM stages WHERE id=?", p["stage_id"]), p["step"]
     t, cause, (kind, when), start, bare = rules.clean(text), flow.cause(text), rules.read(text), rules.restart(text), rules.only_date(text)
     if bare and re.search(rules.DONE, t): bare = False
-    if bare and not start and step == "restart" and not re.search(rf"{rules.LATE}|{rules.ENDS}|\b(more|aur)\b", t): start = rules.iso(rules.find_date(t, True))
+    if bare and not start and step == "restart" and not re.search(rf"{rules.LATE}|{rules.ENDS}|\b(more|aur|lag\w*|take)\b", t): start = rules.iso(rules.find_date(t, True))
     elif bare and not start: kind, when = "later", rules.find_date(rules.about_finish(t), True)
     if step == "restart" and not start and re.search(rules.GOING, t): start = "now"
     # "steel comes on 3 Jan" is a detail. "2 more days, labour short" and "slab by 8 Jan" are new dates
@@ -153,9 +154,8 @@ def typed(p, text):
     if cause or not start:
         put(s, kind=kinds(d.get("kind"), cause) or "other", words=words(d.get("words"), text))
         if s["status"] != "manager": alert(fresh(s))
-    if start and s["status"] != "blocked": started(p, fresh(s), start)
-    elif step == "cause" and s["status"] != "blocked": ask(p, s, "Added. The CRM team can see it." if s["status"] == "planned" else "Noted.")
+    if start: started(p, fresh(s), start)
+    elif step == "cause": ask(p, s, "Added. The CRM team can see it." if s["status"] != "manager" else "Noted.")
     else:
-        if s["status"] == "blocked": talk.step(p, "more", s["id"])
         talk.tell(p, "Added. The CRM team can see it." if s["status"] != "manager" else "Added.", s)
     return True

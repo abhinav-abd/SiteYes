@@ -32,12 +32,11 @@ def say(pm, ws, sid, text):
     talk.reply(pm, flow.stage(ws, sid), text); talk.settle(flow.people(ws, "manager")[0], sid, text); mail.flush()
 
 def test_a_delay_is_sent_in_the_fixed_layout(box, ready, ws, sid):
-    say(ready, ws, sid, "1 week delay, drawings late"); assert not box, "it waits a little for the start date"
-    talk.tap(flow.people(ws, "manager")[0], flow.stage(ws, sid), "r-3"); db.run("UPDATE outbox SET due=0"); mail.flush()
+    say(ready, ws, sid, "1 week delay, drawings late, work starts again " + db.nice(db.day(3)))
     m = box[0]; dmy = lambda n: "-".join(reversed(db.day(n).split("-")))
     assert (m["to"], m["subject"]) == ("crm@example.com", "SITEYES | DELAYED | Tower B | 7th floor slab")
     assert m["Work restarts"] == dmy(3)
-    assert (m["Old date"], m["New date"], m["Reason"], m["Message from site"]) == (dmy(1), dmy(8), "Drawings", "1 week delay, drawings late")
+    assert (m["Old date"], m["New date"], m["Reason"], m["Message from site"]) == (dmy(1), dmy(8), "Drawings", "1 week delay, drawings late, work starts again " + db.nice(db.day(3)))
     assert (m["Amount due INR"], m["Flats"], m["Link"]) == ("19000000", "18", f"https://siteyes.example/app?stage={sid}")
     mail.flush(); assert len(box) == 1, "each update goes once"
 
@@ -71,7 +70,7 @@ def test_undoing_a_call_drops_or_corrects_the_email(box, ready, ws, sid):
     assert [m["Update"] for m in box] == ["DELAYED", "CORRECTED"] and box[0]["ref"] in box[1]["Message from site"]
 
 def test_failures_are_tried_again_with_the_same_reference_then_stop(box, ready, ws, sid):
-    box.code = 500; say(ready, ws, sid, "1 week delay, drawings late"); db.run("UPDATE outbox SET due=0"); mail.flush()
+    box.code = 500; say(ready, ws, sid, "1 week delay, drawings late")
     o = db.row("SELECT * FROM outbox"); assert o["tries"] == 1 and not o["dead"] and o["due"] > 0
     box.code = 200; db.run("UPDATE outbox SET due=0"); mail.flush(); assert box[0]["ref"] == o["ref"]
     box.code = 403; act(ws, sid, "crm", "ask"); say(ready, ws, sid, "2 day delay, steel late")

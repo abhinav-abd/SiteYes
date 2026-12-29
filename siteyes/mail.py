@@ -6,7 +6,7 @@ from . import db, events, flow
 
 KINDS = ("READY", "DELAYED", "BLOCKED", "NO REPLY", "CORRECTED")
 WAIT = (60, 300, 900, 3600, 14400)      # seconds before each new try
-REASON_WAIT = 300                       # a delay without a reason or a start date waits this long for them
+REASON_WAIT = 300                       # a delay without a reason waits this long for one
 line = threading.Lock()
 
 def on(): return bool(os.environ.get("RESEND_KEY"))
@@ -23,7 +23,7 @@ def day(d): return f"{d[8:10]}-{d[5:7]}-{d[:4]}" if d else ""
 
 def restarts(d): return "Working now" if d == "now" else day(d)
 
-def queue(s, kind, delay=None, message="", note="", wait=False):
+def queue(s, kind, delay=None, message="", note=""):
     """Put one update in the outbox. Returns its id. Never breaks the step that called it."""
     try:
         w = db.row("SELECT * FROM workspaces WHERE id=?", s["ws"])
@@ -31,9 +31,9 @@ def queue(s, kind, delay=None, message="", note="", wait=False):
         d = delay or {}
         tower, stage = flow.title(s)[:-len(s["name"]) - 2], s["name"]
         data = {"Update": kind, "Project": w["name"], "Tower": tower, "Stage": stage, "Old date": day(d.get("old")), "New date": day(d.get("new")), "Work restarts": restarts(d.get("restart")), "Finished on": day(s["finished"]),
-                "Reason": flow.causes(d.get("kind")), "Message from site": message or note, "Certificate no": (s["cert_no"] or "Attached, no number given") if kind == "READY" else "", "Photos": len(flow.photos(s)) if kind == "READY" else "",
+                "Reason": flow.causes(d.get("kind")), "Message from site": message or note, "Certificate no": (s["cert_no"] or "Attached, no number given" if s["cert_file"] else "To follow") if kind == "READY" else "", "Photos": len(flow.photos(s)) if kind == "READY" else "",
                 "Amount due INR": round(s["amount"] * 10_000_000) or "", "Flats": s["flats"] or "", "Link": f"{site()}/app?stage={s['id']}" if site() else ""}
-        after = REASON_WAIT if wait or kind == "DELAYED" and not d.get("kind") else 0
+        after = REASON_WAIT if kind == "DELAYED" and not d.get("kind") else 0
         return db.run("INSERT INTO outbox(ws,stage_id,delay_id,address,subject,data,ref,at,due) VALUES(?,?,?,?,?,?,?,?,?)", s["ws"], s["id"], d.get("id"), w["crm_email"],
                       " | ".join(("SITEYES", kind, one(tower), one(stage))), json.dumps(data), secrets.token_hex(6), db.stamp(), int(time.time()) + after)[1]
     except Exception as e:

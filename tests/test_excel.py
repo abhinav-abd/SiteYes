@@ -56,7 +56,7 @@ def test_upload_through_the_website():
     assert v.c.post("/api/upload", data={"sample": "1"}).status_code == 403, "another site cannot upload"
     assert send(v, data=b"x" * 5_100_000).status_code == 413
     r = v.c.post("/api/upload", data={"sample": "1"}, headers={"X-SiteYes": "1"}).json["upload"]
-    assert r["added"] == 3 and len(r["skipped"]) == 2
+    assert r["added"] == 3 and len(r["skipped"]) == 3 and "no work on site" in r["skipped"][0]
     assert v.ok("upload/undo")["kept"] == 0
 
 def one(ws, head, *row):
