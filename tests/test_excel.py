@@ -30,7 +30,7 @@ def test_a_builders_file(ws, sid):
     assert out["skipped"][0].startswith("Row 7, Tower D, 15th floor slab")
     got = {(s["tower"], s["name"]): (s["amount"], s["flats"]) for s in db.rows("SELECT * FROM stages")}
     assert got["C", "2nd floor slab"] == (1, 12) and got["E", "Plinth"] == (.85, 10) and got["D", "Floor 14 slab"] == (2.4, 24) and ("9", "1st floor slab") in got
-    assert flow.stage(ws, sid)["status"] == "engineer" and flow.stage(ws, later)["plan"] == FAR.isoformat()
+    assert flow.stage(ws, sid)["status"] == "manager" and flow.stage(ws, later)["plan"] == FAR.isoformat()
     assert excel.undo(ws) == 0 and flow.stage(ws, later)["plan"] == db.day(30) and len(db.rows("SELECT 1 FROM stages")) == 2
     with pytest.raises(Refused): excel.undo(ws)
 

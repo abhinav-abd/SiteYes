@@ -4,9 +4,9 @@ import hashlib, json, os, queue, threading
 import requests
 from . import db
 
-STEPS = (("Signed up", "workspace_created"), ("Onboarded: started a stage", "stage_started"), ("Engineer replied", "engineer_replied"), ("Certificate added", "certificate_added"),
-         ("VP approved", "vp_approved"), ("Reached ready for demand", "demand_ready"), ("Raised a demand", "demand_raised"), ("Came back another day", "returned"))
-AFTER = {"ask": ("stage_started",), "certify": ("certificate_added",), "approve": ("vp_approved", "demand_ready"), "raise": ("demand_raised",)}
+STEPS = (("Signed up", "workspace_created"), ("Onboarded: started a stage", "stage_started"), ("Project manager replied", "manager_replied"), ("Reached ready for demand", "demand_ready"),
+         ("Raised a demand", "demand_raised"), ("Needed a call", "no_reply"), ("Logged a call", "call_logged"), ("Came back another day", "returned"))
+AFTER = {"ask": ("stage_started",), "finish": ("demand_ready",), "raise": ("demand_raised",)}
 SAFE = {"action", "by", "why"}
 line, worker = queue.Queue(maxsize=1000), None
 
