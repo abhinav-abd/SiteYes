@@ -16,6 +16,10 @@ def api(method, files=None, **data):
         print("Telegram unreachable:", method, type(e).__name__, flush=True)   # the full error holds the token
         return None
 
+def learn_name():
+    """The bot's own name, for invite links. Asks Telegram only while we do not know it."""
+    if not os.environ.get("BOT_USERNAME") and (bot := api("getMe")): os.environ["BOT_USERNAME"] = bot["username"]
+
 def keys(buttons):
     size = 2 if len(buttons) > 3 else 3
     return [[{"text": t, "callback_data": d} for t, d in buttons[k:k + size]] for k in range(0, len(buttons), size)]

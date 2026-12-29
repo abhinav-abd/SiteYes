@@ -23,16 +23,16 @@ def background():
         print("No BOT_TOKEN: Telegram is off.", flush=True)
         return None
     talk.send = telegram.send
-    bot = telegram.api("getMe")
-    if bot: os.environ["BOT_USERNAME"] = bot["username"]
+    telegram.learn_name()
     def clock():
         while True:
+            telegram.learn_name()       # Telegram may have been unreachable at the start
             try: talk.clock()
             except Exception as e: print("Clock failed:", type(e).__name__, flush=True)
             time.sleep(60)
     threading.Thread(target=telegram.poll, daemon=True).start()
     threading.Thread(target=clock, daemon=True).start()
-    return bot and bot["username"]
+    return os.environ.get("BOT_USERNAME")
 
 if __name__ == "__main__":
     load_env()

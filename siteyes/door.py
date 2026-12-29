@@ -69,7 +69,7 @@ def todo(ws, me):
     out = [] if pms else [("Add your project manager", "/people#add")]
     out += [(f"Send {p['name']} the Telegram link", "/people") for p in pms if not p["chat_id"]]
     out += [(f"Add {p['name']}’s phone number, for when there is no reply", "/people") for p in pms if not p["phone"]]
-    if not me["chat_id"]: out.append(("Turn on your own alerts in Telegram, or you will miss it when someone should call", alerts_link(me)))
+    if not me["chat_id"] and alerts_link(me): out.append(("Turn on your own alerts in Telegram, or you will miss it when someone should call", alerts_link(me)))
     return out
 
 def mail_part():
@@ -105,7 +105,10 @@ def mail_change(what, f, too_many):
         return "", "Email updates are off."
     return "", ""
 
-def tg_link(code): return f"https://t.me/{os.environ.get('BOT_USERNAME', 'your_bot')}?start={code}"
+def tg_link(code):
+    """Empty until we know our own bot's name, so a code never goes to someone else's bot."""
+    name = os.environ.get("BOT_USERNAME")
+    return f"https://t.me/{name}?start={code}" if name else ""
 
 def admin_ok(given):
     key = os.environ.get("ADMIN_KEY", "")
@@ -206,7 +209,8 @@ def add_pages(app, enter, too_many):
         rows = Markup("")
         for p in db.rows("SELECT * FROM people WHERE ws=? ORDER BY CASE role WHEN 'manager' THEN 1 ELSE 2 END, id", ws):
             role = ROLES.get(p["role"], "No longer used") + (f", Tower {p['tower']}" if p["tower"] else "") + (f", {p['phone']}" if p["phone"] else "")
-            if p["code"]: how = Markup('<span>Send this link to {} only. It works once.</span><code>{}</code><a class="wa" href="https://wa.me/?text={}" target="_blank" rel="noopener">Share on WhatsApp</a>').format(p["name"], invite(p), quote(f"Hi {p['name']}, please open this link to {'get SiteYes messages in Telegram' if p['role'] == 'manager' else 'join SiteYes'} for {g.ws['name']}: {invite(p)}"))
+            if p["code"] and not invite(p): how = Markup("<span>The Telegram link is not ready yet. Open this page again in a minute.</span>")
+            elif p["code"]: how = Markup('<span>Send this link to {} only. It works once.</span><code>{}</code><a class="wa" href="https://wa.me/?text={}" target="_blank" rel="noopener">Share on WhatsApp</a>').format(p["name"], invite(p), quote(f"Hi {p['name']}, please open this link to {'get SiteYes messages in Telegram' if p['role'] == 'manager' else 'join SiteYes'} for {g.ws['name']}: {invite(p)}"))
             else: how = Markup("<span>{}</span>").format("Joined on Telegram" if p["chat_id"] else p["email"] or "")
             if p["role"] == "manager" and not p["phone"]:
                 how += Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}"><label for="ph{i}">Phone<input id="ph{i}" name="phone" type="tel" maxlength="20" required></label><button class="quiet" name="what" value="phone">Save phone</button></form>').format(t=token(), i=p["id"])
@@ -243,7 +247,7 @@ def add_pages(app, enter, too_many):
         p, alerts = g.person, ""
         if p["role"] == "crm" and p["chat_id"]: alerts = Markup("<h2>Alerts on Telegram</h2><p>You get a message when a stage is ready, delayed or blocked, or when someone should call the project manager.</p>")
         elif p["role"] == "crm":
-            alerts = Markup('<h2>Alerts on Telegram</h2><p>Get a message when someone should call the project manager. You can answer it with a voice note.</p><p><a href="{}">Turn on alerts in Telegram</a></p>').format(alerts_link(p))
+            alerts = Markup('<h2>Alerts on Telegram</h2><p>Get a message when someone should call the project manager. You can answer it with a voice note.</p><p><a href="{}">Turn on alerts in Telegram</a></p>').format(alerts_link(p)) if alerts_link(p) else ""
         now = lambda: field("Current password", "password", "password", autocomplete="current-password")
         remove = Markup('<h2>Delete this project</h2><p>This deletes every stage, photo, certificate and person in {}. It cannot be undone.</p><form method="post">{}<input type="hidden" name="what" value="delete">{}<button class="quiet">Delete project for good</button></form>').format(
             g.ws["name"], token(), Markup('<label for="dp">Current password<input id="dp" name="password" type="password" required autocomplete="current-password"></label>')) if g.role == "crm" else ""

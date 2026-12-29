@@ -55,7 +55,17 @@ def test_guessing_is_slowed(app, asha):
 def test_forms_from_other_sites_are_refused(app, asha):
     for path in ("/people", "/signup", "/login", "/logout", "/account"): assert asha.c.post(path, data={"what": "remove", "id": "1"}).status_code == 403
 
-def test_invites_and_roles(app, asha):
+def test_no_telegram_link_until_the_bots_name_is_known(app, asha, monkeypatch):
+    from siteyes import telegram
+    asha.form("/people", what="add", name="Ravi", role="manager", phone="98200 11111")
+    page = asha.c.get("/people").text; assert "not ready yet" in page and "t.me/" not in page and "t.me/" not in asha.c.get("/account").text
+    monkeypatch.setenv("BOT_USERNAME", ""); answers = [None, {"username": "real_bot"}]
+    monkeypatch.setattr(telegram, "api", lambda m: answers.pop(0))
+    for _ in range(3): telegram.learn_name()
+    assert not answers and "https://t.me/real_bot?start=" in asha.c.get("/people").text
+
+def test_invites_and_roles(app, asha, monkeypatch):
+    monkeypatch.setenv("BOT_USERNAME", "real_bot")
     asha.form("/people", what="add", name="Sunny", role="sales")
     asha.form("/people", what="add", name="Ravi", role="manager", tower="Tower B", phone="98200 11111<b>")
     page = asha.c.get("/people").text
@@ -73,7 +83,8 @@ def test_invites_and_roles(app, asha):
     who = db.row("SELECT id FROM people WHERE name='Sunny'")["id"]
     asha.form("/people", what="link", id=who); assert s.c.get("/api/state").status_code == 401, "a new link logs the old one out"
 
-def test_setup_list_shrinks_as_things_are_done(app, asha):
+def test_setup_list_shrinks_as_things_are_done(app, asha, monkeypatch):
+    monkeypatch.setenv("BOT_USERNAME", "real_bot")
     todo = lambda: [t for t, _ in asha.c.get("/api/state").json["me"]["todo"]]
     assert "Add your project manager" in todo()[0] and "alerts" in todo()[1]
     assert "phone number" in asha.form("/people", what="add", name="Dev", role="manager").text
