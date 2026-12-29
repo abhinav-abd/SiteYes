@@ -5,7 +5,7 @@ import requests
 from . import db
 
 STEPS = (("Signed up", "workspace_created"), ("Onboarded: started a stage", "stage_started"), ("Project manager replied", "manager_replied"), ("Reached ready for demand", "demand_ready"),
-         ("Raised a demand", "demand_raised"), ("Needed a call", "no_reply"), ("Logged a call", "call_logged"), ("Came back another day", "returned"))
+         ("Raised a demand", "demand_raised"), ("Needed a call", "no_reply"), ("Logged a call", "call_logged"), ("Gave feedback", "feedback_given"), ("Came back another day", "returned"))
 AFTER = {"ask": ("stage_started",), "finish": ("demand_ready",), "raise": ("demand_raised",)}
 SAFE = {"action", "by", "why"}
 line, worker = queue.Queue(maxsize=1000), None

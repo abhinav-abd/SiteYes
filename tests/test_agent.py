@@ -84,3 +84,13 @@ def test_a_length_of_delay_counts_from_the_planned_date(pm, ws, sid):
 def test_a_named_date_is_not_shifted(pm, ws, sid):
     day = db.day(9); go(pm, ws, sid, f"delayed to {db.nice(day)}, 2 day curing left")
     assert flow.stage(ws, sid)["plan"] == day
+
+def test_files_alone_do_not_use_the_ai(ai, pm, ws, sid):
+    calls = ai(); talk.reply(pm, flow.stage(ws, sid), "", [("f", None)] * 4); talk.settle(pm, sid)
+    talk.reply(pm, flow.stage(ws, sid), "AC-042", file="doc:c:c.pdf"); talk.settle(pm, sid, "AC-042")
+    assert not calls and flow.stage(ws, sid)["status"] == "manager"
+
+def test_the_ai_may_hand_over_the_finish_date_while_asking(ai, pm, ws, sid):
+    ai({"action": "ask", "question": "Photos?", "date": db.day(-2), "reason": "x"}, {"action": "ask", "question": "Photos?", "date": "2999-01-01", "reason": "x"})
+    go(pm, ws, sid, "parso ho gaya"); assert flow.stage(ws, sid)["done_on"] == db.day(-2)
+    go(pm, ws, sid, "ok"); assert flow.stage(ws, sid)["done_on"] == db.day(-2)

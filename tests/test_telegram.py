@@ -60,12 +60,43 @@ def test_a_site_photo_sent_as_a_file_is_not_taken_as_the_certificate(tg, ws, sid
     s = flow.stage(ws, sid); assert not s["cert_file"] and len(flow.photos(s)) == 1
     tg.msg(1, document={"file_id": "z", "mime_type": "application/zip"}); assert "PDF" in tg.said(1)[-1]
 
-def test_fewer_photos_or_old_words_ask_again(tg, ws, sid):
-    ask(ws, sid); tg.msg(1, **PDF); tg.msg(1, "done today", photos=3)
-    assert status(ws, sid) == "manager" and "1 more photo" in tg.said(1)[-1]
-    db.run("UPDATE messages SET at='2020-01-01 10:00'"); tg.msg(1, photos=1)
-    assert status(ws, sid) == "manager" and "date" in tg.said(1)[-1]
-    tg.msg(1, "yesterday"); assert flow.stage(ws, sid)["finished"] == db.day(-1)
+def test_one_thing_is_asked_at_a_time(tg, ws, sid):
+    ask(ws, sid); assert len(tg.said(1)[-1].splitlines()) == 2, "the first message is short"
+    tg.tap(1, f"fin:{sid}"); assert "When did the work finish" in tg.said(1)[-1]
+    tg.tap(1, f"d1:{sid}"); assert "send 4 photos" in tg.said(1)[-1]
+    tg.msg(1, photos=3); assert "3 of 4" in tg.said(1)[-1]
+    tg.msg(1, photos=1); assert "certificate" in tg.said(1)[-1] and status(ws, sid) == "manager"
+    db.run("UPDATE messages SET at='2020-01-01 10:00'")
+    tg.msg(1, photos=1)         # no caption needed, because the certificate was just asked for
+    s = flow.stage(ws, sid); assert (s["status"], s["finished"]) == ("crm", db.day(-1)) and s["cert_file"].startswith("photo:")
+
+def test_a_late_album_photo_is_not_taken_as_the_certificate(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "done today", photos=4); tg.msg(1, photos=1, media_group_id="9")
+    s = flow.stage(ws, sid); assert not s["cert_file"] and len(flow.photos(s)) == 5
+
+def test_the_reminder_asks_only_for_what_is_left(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "done today", photos=4); talk.announce(flow.stage(ws, sid), "Reminder:")
+    assert "finished?" not in tg.said(1)[-1] and "certificate" in tg.said(1)[-1]
+
+def test_the_reason_for_a_delay_is_asked_and_counted(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "3 days more"); assert "What is the reason" in tg.said(1)[-1] and not flow.last_delay(sid)["words"]
+    tg.tap(1, f"c-drawings:{sid}"); assert flow.last_delay(sid)["kind"] == "drawings"
+    ask(ws, sid); tg.msg(1, "2 days more"); tg.msg(1, "steel not delivered by vendor")
+    d = flow.last_delay(sid); assert (d["kind"], d["words"], status(ws, sid)) == ("material", "steel not delivered by vendor", "planned")
+    ask(ws, sid); tg.msg(1, "1 week delay, labour nahi hai"); assert flow.last_delay(sid)["kind"] == "labour" and "reason" not in tg.said(1)[-1]
+    ask(ws, sid); tg.tap(1, f"why:{sid}"); tg.tap(1, f"c-material:{sid}"); assert flow.stage(ws, sid)["blocked"] == "Material"
+
+def test_a_new_date_after_the_reason_question_still_counts_as_a_new_date(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "3 days more"); tg.msg(1, "1 week delay"); tg.tap(1, f"pick:{sid}")
+    assert flow.stage(ws, sid)["plan"] == db.day(10)
+
+def test_a_call_can_be_undone_from_telegram_until_something_else_happens(tg, ws, sid):
+    alerted(tg, ws, sid); tg.msg(1, **PDF); before = flow.stage(ws, sid)
+    calls.log(before, "Asha", "drawings late, 5 more days"); assert not flow.stage(ws, sid)["cert_file"]
+    tg.tap(1, f"unlog:{sid}"); assert status(ws, sid) == "planned", "only the CRM team can undo"
+    tg.tap(5, f"unlog:{sid}"); assert flow.stage(ws, sid) == before and not flow.last_delay(sid) and "Undone" in tg.said(5)[-1]
+    calls.log(flow.stage(ws, sid), "Asha", "5 more days"); ask(ws, sid)
+    tg.tap(5, f"unlog:{sid}"); assert "cannot be undone" in tg.said(5)[-1] and status(ws, sid) == "manager"
 
 def test_new_date_and_blocked_reach_the_crm_team(tg, ws, sid):
     ask(ws, sid); tg.tap(1, f"when:{sid}"); tg.msg(1, "3 days")

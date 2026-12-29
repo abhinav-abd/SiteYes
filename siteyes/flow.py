@@ -1,7 +1,7 @@
 """The steps of a stage: planned, manager (waiting for the project manager), crm (ready for demand), raised.
 The project manager is the only contact on site. How he gets the photos and certificate is up to him.
 Every change goes through act(), which checks who is asking and which step the stage is on."""
-import secrets
+import re, secrets, time
 from datetime import date
 from . import db, events
 
@@ -10,6 +10,12 @@ DAYS = {"manager": 1, "crm": 1}                             # time each person g
 QUIET_HOURS = 24                                            # no reply for this long: tell the CRM team to call
 ASK_BEFORE = 3                                              # days before the planned date
 WAITING = tuple(DAYS)
+
+CAUSES = {"material": r"material|steel|cement|sand|concrete|rmc|brick|saman|maal", "labour": r"labou?r|worker|manpower|kamgar|mazdoor|contractor",
+          "drawings": r"drawing|design|consultant|structural|modification|revis"}      # why a stage is late, for the monthly count
+
+def cause(text):
+    return next((k for k, words in CAUSES.items() if re.search(words, text or "", re.I)), None)
 
 class Refused(Exception):
     """The action is not allowed. The message is safe to show."""
@@ -65,13 +71,24 @@ def delete_workspace(ws):
     """Everything in it, files included."""
     files = [x["name"] for x in db.rows("SELECT p.name FROM photos p JOIN stages s ON s.id=p.stage_id WHERE s.ws=? AND p.name IS NOT NULL", ws)]
     files += [x["cert_file"].split(":")[2] for x in db.rows("SELECT cert_file FROM stages WHERE ws=? AND cert_file LIKE '%:%:%'", ws)]
-    for t in ("messages", "history", "calls", "stages", "people"): db.run(f"DELETE FROM {t} WHERE ws=?", ws)
+    for t in ("messages", "history", "calls", "delays", "stages", "people"): db.run(f"DELETE FROM {t} WHERE ws=?", ws)
+    db.run("DELETE FROM feedback WHERE ws=? AND sample=0", ws)
+    db.run("UPDATE feedback SET ws=NULL WHERE ws=?", ws)       # what sample visitors told us stays, without the project
     db.run("DELETE FROM workspaces WHERE id=?", ws)
     for name in files: (db.folder() / "photos" / name).unlink(missing_ok=True)
 
 def drop_old_samples(days=14):
     """Sample projects are thrown away after two weeks."""
     for w in db.rows("SELECT id FROM workspaces WHERE sample=1 AND created_at<?", db.day(-days)): delete_workspace(w["id"])
+
+def sweep():
+    """Delete files nothing points to any more. A day old, so a file just being saved is left alone."""
+    kept = {x["name"] for x in db.rows("SELECT name FROM photos WHERE name IS NOT NULL")} | {x["cert_file"].split(":")[2] for x in db.rows("SELECT cert_file FROM stages WHERE cert_file LIKE '%:%:%'")}
+    undo = " ".join(x["undo"] for x in db.rows("SELECT undo FROM calls WHERE undo IS NOT NULL"))
+    for f in (db.folder() / "photos").iterdir():
+        if f.name not in kept and f.name not in undo and f.stat().st_mtime < time.time() - 86400: f.unlink(missing_ok=True)
+
+def last_delay(sid): return db.row("SELECT * FROM delays WHERE stage_id=? ORDER BY id DESC LIMIT 1", sid)
 
 def drop_file(cert):
     if cert and cert.count(":") == 2: (db.folder() / "photos" / cert.split(":")[2]).unlink(missing_ok=True)
@@ -101,7 +118,7 @@ def act(ws, sid, role, action, who=None, **data):
     new, detail = {}, ""
 
     if action in ("ask", "early"):
-        new = {"status": "manager", "due": db.day(DAYS["manager"]), "blocked": None, "question": None, "note": None, "quiet_since": db.stamp()}
+        new = {"status": "manager", "due": db.day(DAYS["manager"]), "blocked": None, "question": None, "note": None, "quiet_since": db.stamp(), "done_on": None, "ask_key": None}
         detail = f"Reply by {db.nice(new['due'])}" if action == "ask" else "The project manager wrote first"
     elif action == "remind_me":
         new = {"status": "draft"}
@@ -128,19 +145,19 @@ def act(ws, sid, role, action, who=None, **data):
         if not db.today() <= plan <= date.fromisoformat(db.day(400)):
             raise Refused("The new date must be from today onwards.")
         # he named this day, so ask on it and not before
-        new = {"status": "planned", "plan": plan.isoformat(), "ask_on": plan.isoformat(), "locked": 1, "due": None, "question": None, "note": None, "blocked": None, "quiet_since": None, "cert_file": None, "cert_no": None, "round": s["round"] + 1}
+        new = {"status": "planned", "plan": plan.isoformat(), "ask_on": plan.isoformat(), "locked": 1, "due": None, "question": None, "note": None, "blocked": None, "quiet_since": None, "cert_file": None, "cert_no": None, "done_on": None, "ask_key": None, "round": s["round"] + 1}
         detail = f"New date {db.nice(new['plan'])}"
     elif action == "block":
         why = (data.get("why") or "").strip()[:200]
         if not why:
             raise Refused("Say what is stopping the work.")
-        new = {"status": "blocked", "blocked": why, "due": None, "question": None, "quiet_since": None}
+        new = {"status": "blocked", "blocked": why, "due": None, "question": None, "quiet_since": None, "done_on": None, "ask_key": None}
         detail = why
     elif action == "send_back":
         why = (data.get("why") or "").strip()[:200]
         if not why:
             raise Refused("Give a reason.")
-        new = {"status": "manager", "due": db.day(DAYS["manager"]), "quiet_since": db.stamp(), "sent_back": why, "finished": None, "cert_no": None,
+        new = {"status": "manager", "due": db.day(DAYS["manager"]), "quiet_since": db.stamp(), "done_on": None, "ask_key": None, "sent_back": why, "finished": None, "cert_no": None,
                "cert_file": None, "note": None, "round": s["round"] + 1}
         detail = why
     elif action == "raise":
@@ -154,7 +171,10 @@ def act(ws, sid, role, action, who=None, **data):
                         *new.values(), sid, ws, s["status"], s["round"])
     if not changed:
         raise Refused("This stage has already moved on.")
-    if new.get("cert_file", 1) is None: drop_file(s["cert_file"])
+    if action == "send_back": drop_file(s["cert_file"])        # after a delay the file waits for sweep(), so a call can be undone
+    if action in ("delay", "block"):
+        words = (data.get("words") or data.get("why") or "").strip()[:200]
+        db.run("INSERT INTO delays(ws,stage_id,at,old,new,kind,words) VALUES(?,?,?,?,?,?,?)", ws, sid, db.stamp(), s["plan"], new.get("plan"), data.get("kind") or cause(words), words)
     log(ws, sid, who or {"siteyes": "SiteYes"}.get(role, "CRM team"), action, detail)
     for name in events.AFTER.get(action, ()): events.track(ws, name)
     return stage(ws, sid)

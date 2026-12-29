@@ -18,7 +18,8 @@ def api(method, files=None, **data):
 
 def send(p, text, buttons=(), photos=(), file=None):
     data = {"chat_id": p["chat_id"], "text": text}
-    if buttons: data["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons]]}
+    size = 2 if len(buttons) == 4 else 3
+    if buttons: data["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons[k:k + size]] for k in range(0, len(buttons), size)]}
     sent = api("sendMessage", **data)
     return sent and sent.get("message_id")
 
@@ -90,6 +91,7 @@ def on_message(m):
     if text.startswith("/start"): return start(chat, text[6:].strip())
     people = me(chat)
     if not people: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
+    if any(talk.reason(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
     quoted = m.get("reply_to_message", {}).get("message_id")
     asked = quoted and db.row("SELECT * FROM messages WHERE tg_id=? AND person_id IN (%s)" % ",".join(str(p["id"]) for p in people), quoted)
     to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
@@ -115,9 +117,10 @@ def note(p, s, m, text):
     try:
         voice = bool(m.get("voice") or m.get("audio"))
         words = heard(m) if voice else text
+        old = s["plan"]
         s, summary = calls.log(s, p["name"], words, voice)
-        new = {"planned": f" New date {db.nice(s['plan'])}.", "blocked": " Marked as blocked."}.get(s["status"], " I will wait 1 more day for a reply.")
-        talk.tell(p, f"Logged the call about {flow.title(s)}:\n{summary}\n{new.strip()}", s)
+        new = {"planned": f" New date {db.nice(s['plan'])}, was {db.nice(old)}." if s["plan"] != old else "", "blocked": " Marked as blocked."}.get(s["status"], " I will wait 1 more day for a reply.")
+        talk.tell(p, f"Logged the call about {flow.title(s)}:\n{summary}\n{new.strip()}", s, talk.press(s, (("Undo", "unlog"),)))
     except flow.Refused as no: talk.tell(p, str(no), s)
 
 def take(p, s, m, text):
@@ -126,8 +129,8 @@ def take(p, s, m, text):
     if m.get("voice") or m.get("audio"):
         try: text = heard(m)[:1000]
         except flow.Refused as no: return talk.tell(p, str(no), s)
-    cert = re.search(r"cert|praman|प्रमाण", text, re.I)
-    if (photo or kind.startswith("image/")) and not cert:       # a picture is a site photo unless its caption says certificate
+    cert = re.search(r"cert|praman|प्रमाण", text, re.I) or (p["step"] == "cert" and p["stage_id"] == s["id"] and not s["cert_file"] and not m.get("media_group_id"))       # we just asked for it
+    if (photo or kind.startswith("image/")) and not cert:       # a picture is a site photo, unless we asked for the certificate or its caption says so
         fid = photo[-1]["file_id"] if photo else doc["file_id"]
         saved = save(fid)
         if not saved: return talk.tell(p, "I could not save that photo. Please send it again.", s)
@@ -160,6 +163,10 @@ def on_button(cb):
             if p: done.append(take(p, now, m, words))
             else: note(crm, now, m, words)
         return [d for d in done if isinstance(d, tuple)]
+    if what == "unlog" and crm:
+        try: s = calls.undo(s, crm["name"])
+        except flow.Refused as no: return talk.tell(crm, str(no), s)
+        return talk.tell(crm, f"Undone. {flow.title(s)} is back to {db.nice(s['plan'])}.", s)
     if not p: return api("sendMessage", chat_id=chat, text="That request is not open for you.")
     talk.tap(p, s, what)
 

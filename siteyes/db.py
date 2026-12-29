@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL,
   mine INTEGER NOT NULL, text TEXT NOT NULL, photos INTEGER NOT NULL DEFAULT 0, tg_id INTEGER, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, stage_id INTEGER NOT NULL REFERENCES stages(id) ON DELETE CASCADE,
   at TEXT NOT NULL, who TEXT NOT NULL, words TEXT NOT NULL, summary TEXT NOT NULL, voice INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS delays(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, stage_id INTEGER NOT NULL REFERENCES stages(id) ON DELETE CASCADE,
+  at TEXT NOT NULL, old TEXT NOT NULL, new TEXT, kind TEXT, words TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY, ws INTEGER, sample INTEGER NOT NULL, at TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT NOT NULL, name TEXT NOT NULL, sample INTEGER NOT NULL, props TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS e1 ON events(name, sample);
 CREATE INDEX IF NOT EXISTS h1 ON history(stage_id); CREATE INDEX IF NOT EXISTS m1 ON messages(person_id);
@@ -52,7 +55,7 @@ def init():
     with connect() as con:
         con.execute("PRAGMA journal_mode=WAL")
         con.executescript(SCHEMA)
-        for table, column in (("stages", "quiet_since"), ("people", "phone"), ("people", "tgcode")):
+        for table, column in (("stages", "quiet_since"), ("stages", "done_on"), ("stages", "ask_key"), ("people", "phone"), ("people", "tgcode"), ("calls", "undo")):
             if column not in [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]: con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
         # from the version where the engineer, architect and VP each had a step
         con.execute("UPDATE stages SET status='manager', quiet_since=? WHERE status IN ('engineer','architect','vp')", (stamp(),))
