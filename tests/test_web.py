@@ -124,3 +124,12 @@ def test_old_samples_are_deleted_but_real_projects_stay(v, ws, sid):
 @pytest.fixture(autouse=True)
 def limits():
     from siteyes import web; web.hits.clear()
+
+def test_the_sample_chat_shows_ticks_and_counts_each_reason(v):
+    four, pm = v.item(v.first, "4th floor")["id"], {"as": "manager"}
+    v.ok("reply", stage=four, text="3 days more", **pm)
+    for k in ("material", "labour"): d = v.ok("tap", stage=four, what="c-" + k, **pm)
+    assert v.item(d, "4th")["kinds"] == "material,labour" and d["chats"]["manager_step"] == "cause"
+    assert {x["kind"]: x["n"] for x in d["me"]["why"]} == {"drawings": 1, "material": 1, "labour": 1}
+    d = v.ok("tap", stage=four, what="c-done", **pm); assert d["chats"]["manager_step"] == "more"
+    d = v.ok("reply", stage=four, text="steel truck stuck at the plant", **pm); assert "truck" in v.item(d, "4th")["moved"]["words"]

@@ -15,7 +15,12 @@ CAUSES = {"material": r"material|steel|cement|sand|concrete|rmc|brick|saman|maal
           "drawings": r"drawing|design|consultant|structural|modification|revis"}      # why a stage is late, for the monthly count
 
 def cause(text):
-    return next((k for k, words in CAUSES.items() if re.search(words, text or "", re.I)), None)
+    """Every cause the words mention, like "material,labour", or None."""
+    return ",".join(k for k, words in CAUSES.items() if re.search(words, text or "", re.I)) or None
+
+def causes(kind):
+    """"material,labour" as "Material, Labour"."""
+    return ", ".join(k.title() for k in (kind or "").split(",") if k)
 
 class Refused(Exception):
     """The action is not allowed. The message is safe to show."""
@@ -173,7 +178,7 @@ def act(ws, sid, role, action, who=None, **data):
         raise Refused("This stage has already moved on.")
     if action == "send_back": drop_file(s["cert_file"])        # after a delay the file waits for sweep(), so a call can be undone
     if action in ("delay", "block"):
-        words = (data.get("words") or data.get("why") or "").strip()[:200]
+        words = (data.get("words") or data.get("why") or "").strip()[:1000]
         db.run("INSERT INTO delays(ws,stage_id,at,old,new,kind,words) VALUES(?,?,?,?,?,?,?)", ws, sid, db.stamp(), s["plan"], new.get("plan"), data.get("kind") or cause(words), words)
     log(ws, sid, who or {"siteyes": "SiteYes"}.get(role, "CRM team"), action, detail)
     for name in events.AFTER.get(action, ()): events.track(ws, name)

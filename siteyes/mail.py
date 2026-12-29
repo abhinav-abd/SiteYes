@@ -29,7 +29,7 @@ def queue(s, kind, delay=None, message="", note=""):
         d = delay or {}
         tower, stage = flow.title(s)[:-len(s["name"]) - 2], s["name"]
         data = {"Update": kind, "Project": w["name"], "Tower": tower, "Stage": stage, "Old date": day(d.get("old")), "New date": day(d.get("new")), "Finished on": day(s["finished"]),
-                "Reason": (d.get("kind") or "").title(), "Message from site": message or note, "Certificate no": (s["cert_no"] or "Attached, no number given") if kind == "READY" else "", "Photos": len(flow.photos(s)) if kind == "READY" else "",
+                "Reason": flow.causes(d.get("kind")), "Message from site": message or note, "Certificate no": (s["cert_no"] or "Attached, no number given") if kind == "READY" else "", "Photos": len(flow.photos(s)) if kind == "READY" else "",
                 "Amount due INR": round(s["amount"] * 10_000_000) or "", "Flats": s["flats"] or "", "Link": f"{site()}/app?stage={s['id']}" if site() else ""}
         after = REASON_WAIT if kind == "DELAYED" and not d.get("kind") else 0
         return db.run("INSERT INTO outbox(ws,stage_id,delay_id,address,subject,data,ref,at,due) VALUES(?,?,?,?,?,?,?,?,?)", s["ws"], s["id"], d.get("id"), w["crm_email"],
@@ -40,7 +40,9 @@ def queue(s, kind, delay=None, message="", note=""):
 def body(o):
     """Every update has the same lines in the same order. An empty value is a dash."""
     data = json.loads(o["data"])
-    if o["delay_id"] and (d := db.row("SELECT kind FROM delays WHERE id=?", o["delay_id"])): data["Reason"] = (d["kind"] or "").title()     # he may have given it after we asked
+    if o["delay_id"] and (d := db.row("SELECT kind, words FROM delays WHERE id=?", o["delay_id"])):      # he may have given it after we asked
+        data["Reason"] = flow.causes(d["kind"])
+        if d["words"] and d["words"] not in data["Message from site"]: data["Message from site"] += " / " + d["words"]
     data["Reference"] = o["ref"]
     return "\n".join(f"{k}: {one(v) or '-'}" for k, v in data.items())
 
