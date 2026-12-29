@@ -16,10 +16,13 @@ def api(method, files=None, **data):
         print("Telegram unreachable:", method, type(e).__name__, flush=True)   # the full error holds the token
         return None
 
+def keys(buttons):
+    size = 2 if len(buttons) > 3 else 3
+    return [[{"text": t, "callback_data": d} for t, d in buttons[k:k + size]] for k in range(0, len(buttons), size)]
+
 def send(p, text, buttons=(), photos=(), file=None):
     data = {"chat_id": p["chat_id"], "text": text}
-    size = 2 if len(buttons) == 4 else 3
-    if buttons: data["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons[k:k + size]] for k in range(0, len(buttons), size)]}
+    if buttons: data["reply_markup"] = {"inline_keyboard": keys(buttons)}
     sent = api("sendMessage", **data)
     return sent and sent.get("message_id")
 
@@ -91,6 +94,10 @@ def on_message(m):
     if text.startswith("/start"): return start(chat, text[6:].strip())
     people = me(chat)
     if not people: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
+    if (m.get("voice") or m.get("audio")) and calls.can_hear() and any(p["role"] == "manager" and p["step"] in ("cause", "more") for p in people):
+        try: text = heard(m)[:1000]
+        except flow.Refused as no: return api("sendMessage", chat_id=chat, text=str(no))
+        m = {k: v for k, v in m.items() if k not in ("voice", "audio")} | {"text": text}       # heard once, so it is words from here on
     if any(talk.reason(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
     quoted = m.get("reply_to_message", {}).get("message_id")
     asked = quoted and db.row("SELECT * FROM messages WHERE tg_id=? AND person_id IN (%s)" % ",".join(str(p["id"]) for p in people), quoted)
@@ -169,6 +176,10 @@ def on_button(cb):
         return talk.tell(crm, f"Undone. {flow.title(s)} is back to {db.nice(s['plan'])}.", s)
     if not p: return api("sendMessage", chat_id=chat, text="That request is not open for you.")
     talk.tap(p, s, what)
+    if what.startswith("c-"):       # show his ticks on the same message
+        now = flow.stage(s["ws"], s["id"])
+        rows = [] if what == "c-done" and (flow.last_delay(s["id"]) or {}).get("kind") or now["status"] not in ("planned", "blocked", "draft") else keys(talk.ticked(now))
+        api("editMessageReplyMarkup", chat_id=chat, message_id=cb["message"].get("message_id"), reply_markup={"inline_keyboard": rows})
 
 def handle(updates):
     """An album arrives as several updates, so read them all before choosing what to do."""

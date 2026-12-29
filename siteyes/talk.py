@@ -1,6 +1,6 @@
 """What SiteYes says to each person, and what it does with their replies.
 It does not know about Telegram: `send` is set by telegram.py, and the sample chat works without it."""
-import os
+import os, re
 from datetime import datetime, timedelta
 from . import backup, db, events, flow, mail, rules
 from .flow import Refused, act, title
@@ -79,7 +79,7 @@ REASONS = (("Material", "c-material"), ("Labour", "c-labour"), ("Drawings", "c-d
 
 def tap(p, s, what):
     if p["role"] != "manager": return tell(p, "This stage has already moved on.", s)
-    if what in dict((d, t) for t, d in REASONS): return tap_reason(p, s, what[2:])
+    if what == "c-done" or what in dict((d, t) for t, d in REASONS): return tap_reason(p, s, what[2:])
     if s["status"] != "manager": return tell(p, "This stage has already moved on.", s)
     db.run("UPDATE stages SET quiet_since=?, alerted=NULL WHERE id=?", db.stamp(), s["id"])
     if what == "fin":
@@ -100,28 +100,61 @@ def tap(p, s, what):
         step(p, "why", s["id"])
         return tell(p, "What is stopping the work? Tap one, or type it.", s, press(s, REASONS))
 
+def ticked(s):
+    """The reason buttons, with a tick on each one he chose."""
+    chosen = ((flow.last_delay(s["id"]) or {}).get("kind") or "").split(",")
+    return press(s, [("✓ " + t if d[2:] in chosen else t, d) for t, d in REASONS] + [("Done", "c-done")])
+
 def tap_reason(p, s, kind):
-    last = flow.last_delay(s["id"])
-    if s["status"] == "manager":
-        if kind == "other": return tell(p, "Please type what is stopping the work.", s)
+    """He can tick several reasons. Each tick is saved at once, so nothing is lost if he never taps Done."""
+    if s["status"] == "manager" and kind != "done":      # he tapped Blocked, and this is the first reason
         said(p, s, kind.title())
         events.track(s["ws"], "manager_replied")
-        return carry_out(p, s, {"action": "blocked", "why": kind.title(), "reason": "The project manager tapped the reason."})
+        carry_out(p, s, {"action": "blocked", "why": kind.title(), "kind": kind, "reason": "The project manager tapped the reason."})
+        step(p, "cause", s["id"])
+        return tell(p, "You can tick more than one reason, then tap Done.", flow.stage(s["ws"], s["id"]))
+    last = flow.last_delay(s["id"])
     if s["status"] not in ("planned", "blocked", "draft") or not last: return tell(p, "This stage has already moved on.", s)
-    said(p, s, kind.title())
-    db.run("UPDATE delays SET kind=? WHERE id=?", kind, last["id"])
-    step(p, "cause" if kind == "other" else None, s["id"])
-    return tell(p, "Please type the reason in one line." if kind == "other" else f"Noted: {kind}. Thank you.", s)
+    chosen = [k for k in (last["kind"] or "").split(",") if k]
+    if kind == "done":
+        if not chosen: return tell(p, "Tick at least one reason, or type it.", s)
+        said(p, s, "Done")
+        step(p, "more", s["id"])
+        tell_reason(s)
+        return tell(p, f"Noted: {flow.causes(last['kind']).lower()}. To add details, type them here.", s)
+    chosen = [k for k in chosen if k != kind] if kind in chosen else chosen + [kind]
+    db.run("UPDATE delays SET kind=? WHERE id=?", ",".join(d[2:] for _, d in REASONS if d[2:] in chosen) or None, last["id"])
+    if s["status"] == "blocked": show_blocked(s)
+    step(p, "cause", s["id"])
+
+def show_blocked(s):
+    d = flow.last_delay(s["id"])
+    parts = [flow.causes(d["kind"]), "" if d["words"].lower() in flow.CAUSES or d["words"].lower() == "other" else d["words"]]
+    db.run("UPDATE stages SET blocked=? WHERE id=?", ". ".join(x for x in parts if x) or "No reason given", s["id"])
+
+def tell_reason(s):
+    d = flow.last_delay(s["id"])
+    alert(s, f"{title(s)}, reason: {flow.causes(d['kind'])}." + (f" {d['words']}" if d["words"] else ""))
 
 def reason(p, text):
-    """He types why the date moved, after we asked. Returns True when the message was that, and nothing else."""
-    if p["step"] != "cause" or not text: return False
+    """He types more about why, before or after ticking. Returns True when the message was that, and not other news."""
+    if p["step"] not in ("cause", "more") or not text: return False
     s, last = db.row("SELECT * FROM stages WHERE id=?", p["stage_id"]), flow.last_delay(p["stage_id"])
-    step(p, None)
-    if not s or not last or s["status"] != "planned" or rules.read(text)[1] or not flow.cause(text) and len(text) < 8: return False
+    t, (kind, when) = rules.clean(text), rules.read(text)
+    # "steel comes on 3 Jan" is a detail. "2 more days, labour short" and "slab by 8 Jan" are new dates
+    news = kind == "later" and when and (not flow.cause(text) or re.search(rules.LENGTH, t) or re.search(r"slab|finish|complet|done|ready|ho ja|hoga|tak", t))
+    news = news or kind == "finished" and re.search(rules.DONE, t) and not flow.cause(text)
+    if not s or not last or s["status"] not in ("planned", "blocked") or news or not flow.cause(text) and len(text) < 8:
+        step(p, None)
+        return False
     said(p, s, text)
-    db.run("UPDATE delays SET kind=?, words=? WHERE id=?", flow.cause(text) or "other", text[:200], last["id"])
-    tell(p, "Noted. Thank you.", s)
+    chosen = {k for k in f"{last['kind'] or ''},{flow.cause(text) or ''}".split(",") if k} or {"other"}
+    old = "" if last["words"].lower() in ("other", *flow.CAUSES) else last["words"]
+    db.run("UPDATE delays SET kind=?, words=? WHERE id=?", ",".join(d[2:] for _, d in REASONS if d[2:] in chosen), f"{old + ' / ' if old else ''}{text}"[:1000], last["id"])
+    if s["status"] == "blocked": show_blocked(s)
+    step(p, "more", s["id"])
+    tell_reason(s)
+    tell(p, "Added. The CRM team can see it.", s)
     return True
 
 def settle(p, sid, latest=""):
@@ -152,10 +185,10 @@ def carry_out(p, s, choice):
         old, words = s["plan"], choice.get("why") or choice.get("words") or ""
         known = flow.cause(words) or ("other" if choice.get("why") else None)      # "5 days more" is not a reason
         s = act(ws, sid, "siteyes", "delay", plan=choice["date"], words=words if known else "", kind=known)
-        step(p, None if known else "cause", sid)
+        step(p, "more" if known else "cause", sid)
         alert(s, f"{title(s)} is delayed. Was {db.nice(old)}, now {db.nice(s['plan'])}.{f' {words}' if known else ''}")
         mail.queue(s, "DELAYED", flow.last_delay(sid), choice.get("words") or words)
-        tell(p, f"Noted: new date {db.nice(s['plan'])}. The CRM team can see it, and I will ask you again on that day." + ("" if known else "\nWhat is the reason?"), s, () if known else press(s, REASONS))
+        tell(p, f"Noted: new date {db.nice(s['plan'])}. The CRM team can see it, and I will ask you again on that day." + ("" if known else "\nWhat is the reason? Tick one or more, or type it."), s, () if known else ticked(s))
     elif kind == "ready":
         s = act(ws, sid, "siteyes", "finish", finished=choice["date"])
         step(p, None)
@@ -163,8 +196,8 @@ def carry_out(p, s, choice):
         mail.queue(s, "READY")
         tell(p, f"Thank you. Finished {db.nice(s['finished'])}. The CRM team can raise the demand. If that date is wrong, tell them.", s)
     elif kind == "blocked":
-        s = act(ws, sid, "siteyes", "block", why=choice["why"])
-        step(p, None)
+        s = act(ws, sid, "siteyes", "block", why=choice["why"], kind=choice.get("kind"))
+        step(p, "more", sid)
         alert(s, f"{title(s)} is blocked: {s['blocked']}.{money(s)}")
         mail.queue(s, "BLOCKED", {"kind": flow.last_delay(sid)["kind"]}, s["blocked"])
         tell(p, "Told the CRM team. When you have a new date, type it here.", s)

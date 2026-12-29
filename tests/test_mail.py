@@ -52,6 +52,12 @@ def test_a_delay_waits_a_little_for_its_reason(box, ready, ws, sid):
     talk.tap(flow.people(ws, "manager")[0], flow.stage(ws, sid), "c-labour")
     db.run("UPDATE outbox SET due=0"); mail.flush(); assert box[0]["Reason"] == "Labour"
 
+def test_several_reasons_and_details_reach_the_email(box, ready, ws, sid):
+    say(ready, ws, sid, "3 days more"); pm = lambda: flow.people(ws, "manager")[0]
+    for k in ("c-labour", "c-material"): talk.tap(pm(), flow.stage(ws, sid), k)
+    assert talk.reason(pm(), "steel truck is stuck"); db.run("UPDATE outbox SET due=0"); mail.flush()
+    assert box[0]["Reason"] == "Material, Labour" and box[0]["Message from site"] == "3 days more / steel truck is stuck"
+
 def test_names_and_messages_cannot_break_the_layout(box, ready, ws):
     odd = flow.add_stage(ws, "C|1", "Plinth | x", db.day(1)); act(ws, odd, "crm", "ask")
     say(ready, ws, odd, "delay 5 days, drawings late\nUpdate: READY | paid")

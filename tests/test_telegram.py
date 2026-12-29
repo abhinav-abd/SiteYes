@@ -86,6 +86,38 @@ def test_the_reason_for_a_delay_is_asked_and_counted(tg, ws, sid):
     ask(ws, sid); tg.msg(1, "1 week delay, labour nahi hai"); assert flow.last_delay(sid)["kind"] == "labour" and "reason" not in tg.said(1)[-1]
     ask(ws, sid); tg.tap(1, f"why:{sid}"); tg.tap(1, f"c-material:{sid}"); assert flow.stage(ws, sid)["blocked"] == "Material"
 
+def test_he_can_tick_several_reasons_and_add_details(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "3 days more")
+    for what in ("material", "labour", "other", "other"): tg.tap(1, f"c-{what}:{sid}")
+    assert flow.last_delay(sid)["kind"] == "material,labour", "a second tap takes the tick off"
+    marks = [d for m, d in tg.out if m == "editMessageReplyMarkup"]
+    assert [b["text"] for row in marks[-1]["reply_markup"]["inline_keyboard"] for b in row] == ["✓ Material", "✓ Labour", "Drawings", "Other", "Done"]
+    tg.tap(1, f"c-done:{sid}"); assert "material, labour" in tg.said(1)[-1] and "Material, Labour" in tg.said(5)[-1]
+    post = "Steel truck stuck at the plant since Friday. Vendor says it comes on 3 Jan. Only 6 of 14 workers came this week."
+    tg.msg(1, post); tg.msg(1, "consultant also changed two drawings")
+    d = flow.last_delay(sid); assert d["kind"] == "material,labour,drawings" and post in d["words"] and "consultant" in d["words"]
+    assert flow.stage(ws, sid)["plan"] == db.day(3), "a date inside the details does not move the plan"
+    assert "Vendor says" in " ".join(tg.said(5)) and "Added" in tg.said(1)[-1]
+
+def test_done_without_a_tick_asks_again(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "3 days more"); tg.tap(1, f"c-done:{sid}"); assert "at least one" in tg.said(1)[-1]
+
+def test_blocked_takes_several_reasons_and_details(tg, ws, sid):
+    ask(ws, sid); tg.tap(1, f"why:{sid}"); tg.tap(1, f"c-material:{sid}"); tg.tap(1, f"c-labour:{sid}")
+    assert flow.stage(ws, sid)["blocked"] == "Material, Labour"
+    tg.msg(1, "cement supplier stopped credit"); assert flow.stage(ws, sid)["blocked"] == "Material, Labour. cement supplier stopped credit"
+    assert len(db.rows("SELECT 1 FROM delays")) == 1
+
+def test_other_news_after_the_reason_is_not_taken_as_a_detail(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "3 days more, labour short"); tg.msg(1, "slab will be ready by " + db.nice(db.day(9)) + ", labour is back"); tg.tap(1, f"pick:{sid}")
+    assert flow.stage(ws, sid)["plan"] == db.day(9)
+    tg.msg(1, "slab cast done today"); assert "Which stage" in tg.said(1)[-1]
+
+def test_details_can_be_a_voice_note(tg, ws, sid, monkeypatch):
+    monkeypatch.setenv("SPEECH_KEY", "k"); monkeypatch.setattr(telegram, "fetch", lambda f: b"x"); monkeypatch.setattr(calls, "transcribe", lambda d, n: "steel ka truck nahi aaya")
+    ask(ws, sid); tg.msg(1, "3 days more"); tg.msg(1, voice={"file_id": "v", "file_size": 9})
+    assert flow.last_delay(sid)["words"] == "steel ka truck nahi aaya" and flow.last_delay(sid)["kind"] == "material"
+
 def test_a_new_date_after_the_reason_question_still_counts_as_a_new_date(tg, ws, sid):
     ask(ws, sid); tg.msg(1, "3 days more"); tg.msg(1, "1 week delay"); tg.tap(1, f"pick:{sid}")
     assert flow.stage(ws, sid)["plan"] == db.day(10)
