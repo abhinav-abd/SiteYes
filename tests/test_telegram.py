@@ -119,4 +119,7 @@ def test_clock(tg, ws, sid, monkeypatch):
     db.run("UPDATE stages SET due=? WHERE id=?", db.day(-1), locked)
     talk.clock(); n = len(tg.out); talk.clock()
     assert len(tg.out) == n, "at most once a day"
-    assert "was due" in tg.said(1)[-1] and "is late with the engineer" in tg.said(4)[-1]
+    assert "was due" in tg.said(1)[-1] and not any("is late with" in t for t in tg.said(4))
+    db.run("UPDATE stages SET due=?, reminded=NULL WHERE id=?", db.day(-2), locked)
+    talk.clock()
+    assert "is late with the engineer" in tg.said(4)[-1], "the manager is told on the second day"

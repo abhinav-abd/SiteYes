@@ -38,14 +38,15 @@ def find_date(text, future):
     if m := re.search(r"\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b", text):
         d, mon, y = m.groups()
         return _make(int(y) + (2000 if int(y) < 100 else 0), int(mon), int(d)) if y else _near(int(d), int(mon), future)
+    if "day before yesterday" in text: return now - timedelta(days=2)
     if re.search(r"\b(day after tomorrow|parso|parson|parwa)\b", text): return now + timedelta(days=2 * sign)
     if re.search(r"\b(tomorrow|udya)\b", text): return now + timedelta(days=1)
     if re.search(r"\b(yesterday|kaal)\b", text): return now - timedelta(days=1)
     if re.search(r"\bkal\b", text): return now + timedelta(days=sign)
-    if re.search(r"\b(today|aaj|aj|abhi|just now)\b", text): return now
     if m := re.search(r"\b(\d{1,2}|" + "|".join(NUM) + r")\s*(?:more |aur |or )?(day|din|divas|week|hafte|hafta|athvada)", text):
         n = int(m[1]) if m[1].isdigit() else NUM[m[1]]
         return now + timedelta(days=sign * n * (1 if m[2] in ("day", "din", "divas") else 7))
+    if re.search(r"\b(today|aaj|aj)\b", text) or not future and re.search(r"\b(abhi|just now)\b", text): return now
     if re.search(r"\b(next week|agle hafte|pudhchya athvadyat)\b", text): return now + timedelta(days=7)
     for word, n in DAYS.items():
         if re.search(rf"\b{word}[a-z]*\b", text) and not (word == "sun" and "sunny" in text):
