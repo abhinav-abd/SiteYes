@@ -134,7 +134,7 @@ def act(ws, sid, role, action, who=None, **data):
     new, detail = {}, ""
 
     if action in ("ask", "early"):
-        new = {"status": "manager", "due": db.day(DAYS["manager"]), "blocked": None, "question": None, "note": None, "quiet_since": db.stamp(), "done_on": None, "ask_key": None}
+        new = {"status": "manager", "due": db.day(DAYS["manager"]), "blocked": None, "question": None, "note": None, "quiet_since": db.stamp(), "done_on": None, "ask_key": None, "draft": None}
         detail = f"Reply by {db.nice(new['due'])}" if action == "ask" else "The project manager wrote first"
     elif action == "remind_me":
         new = {"status": "draft"}
@@ -154,26 +154,26 @@ def act(ws, sid, role, action, who=None, **data):
             raise Refused(f"{PHOTOS_NEEDED} photos are needed.")
         if not s["cert_file"]:
             raise Refused("The architect's certificate is needed.")
-        new = {"status": "crm", "due": db.day(DAYS["crm"]), "finished": finished.isoformat(), "sent_back": None, "question": None, "quiet_since": None}
+        new = {"status": "crm", "due": db.day(DAYS["crm"]), "finished": finished.isoformat(), "sent_back": None, "question": None, "quiet_since": None, "draft": None}
         detail = f"Finished {db.nice(new['finished'])}"
     elif action == "delay":
         plan = past(data.get("plan"), "new date")
         if not db.today() <= plan <= date.fromisoformat(db.day(400)):
             raise Refused("The new date must be from today onwards.")
         # he named this day, so ask on it and not before
-        new = {"status": "planned", "plan": plan.isoformat(), "ask_on": plan.isoformat(), "locked": 1, "due": None, "question": None, "note": None, "blocked": None, "quiet_since": None, "cert_file": None, "cert_no": None, "done_on": None, "ask_key": None, "round": s["round"] + 1}
+        new = {"status": "planned", "plan": plan.isoformat(), "ask_on": plan.isoformat(), "locked": 1, "due": None, "question": None, "note": None, "blocked": None, "quiet_since": None, "cert_file": None, "cert_no": None, "done_on": None, "ask_key": None, "draft": None, "round": s["round"] + 1}
         detail = f"New date {db.nice(new['plan'])}"
     elif action == "block":
         why = (data.get("why") or "").strip()[:200]
         if not why:
             raise Refused("Say what is stopping the work.")
-        new = {"status": "blocked", "blocked": why, "due": None, "question": None, "quiet_since": None, "done_on": None, "ask_key": None}
+        new = {"status": "blocked", "blocked": why, "due": None, "question": None, "quiet_since": None, "done_on": None, "ask_key": None, "draft": None}
         detail = why
     elif action == "send_back":
         why = (data.get("why") or "").strip()[:200]
         if not why:
             raise Refused("Give a reason.")
-        new = {"status": "manager", "due": db.day(DAYS["manager"]), "quiet_since": db.stamp(), "done_on": None, "ask_key": None, "sent_back": why, "finished": None, "cert_no": None,
+        new = {"status": "manager", "due": db.day(DAYS["manager"]), "quiet_since": db.stamp(), "done_on": None, "ask_key": None, "draft": None, "sent_back": why, "finished": None, "cert_no": None,
                "cert_file": None, "note": None, "round": s["round"] + 1}
         detail = why
     elif action == "raise":
@@ -190,7 +190,7 @@ def act(ws, sid, role, action, who=None, **data):
     if action == "send_back": drop_file(s["cert_file"])        # after a delay the file waits for sweep(), so a call can be undone
     if action in ("delay", "block"):
         words = (data.get("words") or data.get("why") or "").strip()[:1000]
-        db.run("INSERT INTO delays(ws,stage_id,at,old,new,kind,words) VALUES(?,?,?,?,?,?,?)", ws, sid, db.stamp(), s["plan"], new.get("plan"), data.get("kind") or cause(words), words)
+        db.run("INSERT INTO delays(ws,stage_id,at,old,new,kind,words,restart) VALUES(?,?,?,?,?,?,?,?)", ws, sid, db.stamp(), s["plan"], new.get("plan"), data.get("kind") or cause(words), words, data.get("restart"))
     log(ws, sid, who or {"siteyes": "SiteYes"}.get(role, "CRM team"), action, detail)
     for name in events.AFTER.get(action, ()): events.track(ws, name)
     return stage(ws, sid)

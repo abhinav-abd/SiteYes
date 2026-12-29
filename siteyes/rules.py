@@ -22,24 +22,50 @@ DONE = r"\b(done|finished|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho chuka|z
 FUTURE = r"\b(will|hoga|hogi|ho ?jaye?ga|hojayega|jayega|jaega|hoil|hou jail|karenge|tak|by|expected|lagega|lagenge|more|next|udya|tomorrow|in \d+)\b"
 
 def clean(text):
-    text = (text or "").lower().replace("’", "'")
+    text = re.sub(r"\s*\n\s*", ", ", (text or "").strip()).lower().replace("’", "'")
     for k, v in DEVA.items():
         text = text.replace(k, v)
     return re.sub(r"\s+", " ", text).strip()
 
 START = r"\b(resum\w*|restart\w*|start(s|ed|ing)?|begin\w*|began|shuru|suru|chalu)\b"
-ENDS = r"\b(finish\w*|complet\w*|done|ready|slab|cast\w*|ho ?ja\w*|ho ?gaya|pura|poora|khatam|zal[ea])\b"
+ENDS = r"\b(end(s|ing)?|finish\w*|complet\w*|done|ready|slab|cast\w*|ho ?ja\w*|ho ?gaya|pura|poora|khatam|zal[ea])\b"
+
+GOING = r"\b(already|still) (working|going|started)|\bwork (is )?(going|on)\b|\b(kaam|kam) (chalu|chal)"
+_DAY = r"\b(\d{1,2}(st|nd|rd|th)?[ \-]*(" + "|".join(MONTHS) + r")[a-z]*([ ,]+\d{4})?|(" + "|".join(MONTHS) + r")[a-z]* \d{1,2}|\d{4}-\d\d-\d\d|\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?)\b"
+
+def only_date(text):
+    """Nothing but a date or a length of time, like "5 Jan tak" or "3 days"."""
+    t = clean(text)
+    left = re.sub(_DAY + r"|\b(\d+|" + "|".join(NUM) + "|" + "|".join(DAYS) + r"|[a-z]*day|days|din|divas|weeks?|haft[ea]|tomorrow|today|aaj|kal|udya|parso|parwa|next|by|on|in|from|after|more|aur|around|about|approx|date|tak|ko|se|me|mein|will|be|it|hoga|lagenge|start\w*|end|finish\w*|for)\b", "", t)
+    return bool(find_date(t, True)) and not re.search(r"[^\W\d_]", left)
+
+def iso(d): return d and d.isoformat()
+
+def restart(text):
+    """The day he says work starts again, as YYYY-MM-DD, or None. "5 Jan to 7 Jan" starts on the 5th."""
+    t = clean(text)
+    if re.search(r"\b(started|began|resumed|restarted)\b", t): return None
+    starts = [x for x in parts(t) if re.search(START, x) and not re.search(ENDS, x) and find_date(x, True)]
+    return iso(find_date(starts[0], True)) if starts else iso(min(two)) if (two := pair(t)) else None
+
+def parts(t): return [x for x in re.split(r"[;,/]\s|\.\s|\s[-–]\s|\b(?:and|then|but|aur|phir|ani|to|till|until)\b|(?=\b(?:finish|complet|end(?: date)?\b))", t) if x and x.strip()]
+
+def pair(t):
+    """Two bare dates with nothing to say which is which: the start and the finish."""
+    bare = [find_date(x, True) for x in parts(t) if re.search(_DAY, x) and not re.search(r"[^\W\d_]", re.sub(_DAY, "", x))]
+    return bare if len(bare) == 2 and all(bare) else None
 
 def about_finish(t):
     """Only the parts of a reply that can hold the finish date. "Resume on 5 Jan and finish by 7 Jan" is about 7 Jan."""
-    parts = [x for x in re.split(r"[;,/]\s|\.\s|\b(?:and|then|but|aur|phir|ani)\b|(?=\b(?:finish|complet))", t) if x and x.strip()]
-    dated = [x for x in parts if find_date(x, True)]
+    bits = parts(t)
+    dated = [x for x in bits if find_date(x, True)]
     starts = [x for x in dated if re.search(START, x) and not re.search(ENDS, x)]
     ends = [x for x in dated if x not in starts and re.search(ENDS, x)]
     if len(dated) > 1 and ends: return ends[-1]
+    if not starts and (two := pair(t)): return max(two).isoformat() + " tak"
     if not starts: return t
     # "start on 5 Jan, 2 days work" does not say when it ends, so leave the length out and ask
-    return ", ".join(x for x in parts if x not in starts and not re.search(LENGTH, x))
+    return ", ".join(x for x in bits if x not in starts and not re.search(LENGTH, x))
 
 def find_date(text, future):
     """future decides what 'kal' (yesterday or tomorrow) and a bare weekday mean."""
@@ -135,7 +161,7 @@ def decide(photos, cert, text, hint=None, done=None):
     if kind == "blocked": return {"action": "blocked", "why": text.strip()[:200], "reason": "The project manager says the work is blocked."}
     if kind == "later":
         if when: return {"action": "move_date", "date": when.isoformat(), "reason": f"The project manager gave a new date, {db.nice(when.isoformat())}."}
-        return {"action": "ask", "question": "When will it be finished? Type a date, like 2 Jan.", "reason": "The work is not finished and no new date was given."}
+        return {"action": "ask", "form": True, "question": "When will it be finished? Type a date, like 2 Jan.", "reason": "The work is not finished and no new date was given."}
     if kind == "finished" and when: done = when.isoformat()
     need = missing(photos, cert)
     if done and not need: return {"action": "ready", "date": done, "reason": "Photos, certificate and finish date are in."}

@@ -6,7 +6,7 @@ from . import db, events, flow
 
 KINDS = ("READY", "DELAYED", "BLOCKED", "NO REPLY", "CORRECTED")
 WAIT = (60, 300, 900, 3600, 14400)      # seconds before each new try
-REASON_WAIT = 300                       # a delay without a reason waits this long for one
+REASON_WAIT = 300                       # a delay without a reason or a start date waits this long for them
 line = threading.Lock()
 
 def on(): return bool(os.environ.get("RESEND_KEY"))
@@ -21,17 +21,19 @@ def one(text):
 
 def day(d): return f"{d[8:10]}-{d[5:7]}-{d[:4]}" if d else ""
 
-def queue(s, kind, delay=None, message="", note=""):
+def restarts(d): return "Working now" if d == "now" else day(d)
+
+def queue(s, kind, delay=None, message="", note="", wait=False):
     """Put one update in the outbox. Returns its id. Never breaks the step that called it."""
     try:
         w = db.row("SELECT * FROM workspaces WHERE id=?", s["ws"])
         if w["sample"] or not w["crm_email"] or not on(): return None
         d = delay or {}
         tower, stage = flow.title(s)[:-len(s["name"]) - 2], s["name"]
-        data = {"Update": kind, "Project": w["name"], "Tower": tower, "Stage": stage, "Old date": day(d.get("old")), "New date": day(d.get("new")), "Finished on": day(s["finished"]),
+        data = {"Update": kind, "Project": w["name"], "Tower": tower, "Stage": stage, "Old date": day(d.get("old")), "New date": day(d.get("new")), "Work restarts": restarts(d.get("restart")), "Finished on": day(s["finished"]),
                 "Reason": flow.causes(d.get("kind")), "Message from site": message or note, "Certificate no": (s["cert_no"] or "Attached, no number given") if kind == "READY" else "", "Photos": len(flow.photos(s)) if kind == "READY" else "",
                 "Amount due INR": round(s["amount"] * 10_000_000) or "", "Flats": s["flats"] or "", "Link": f"{site()}/app?stage={s['id']}" if site() else ""}
-        after = REASON_WAIT if kind == "DELAYED" and not d.get("kind") else 0
+        after = REASON_WAIT if wait or kind == "DELAYED" and not d.get("kind") else 0
         return db.run("INSERT INTO outbox(ws,stage_id,delay_id,address,subject,data,ref,at,due) VALUES(?,?,?,?,?,?,?,?,?)", s["ws"], s["id"], d.get("id"), w["crm_email"],
                       " | ".join(("SITEYES", kind, one(tower), one(stage))), json.dumps(data), secrets.token_hex(6), db.stamp(), int(time.time()) + after)[1]
     except Exception as e:
@@ -40,8 +42,8 @@ def queue(s, kind, delay=None, message="", note=""):
 def body(o):
     """Every update has the same lines in the same order. An empty value is a dash."""
     data = json.loads(o["data"])
-    if o["delay_id"] and (d := db.row("SELECT kind, words FROM delays WHERE id=?", o["delay_id"])):      # he may have given it after we asked
-        data["Reason"] = flow.causes(d["kind"])
+    if o["delay_id"] and (d := db.row("SELECT kind, words, restart FROM delays WHERE id=?", o["delay_id"])):      # he may have given it after we asked
+        data["Reason"], data["Work restarts"] = flow.causes(d["kind"]), restarts(d["restart"])
         if d["words"] and d["words"] not in data["Message from site"]: data["Message from site"] += " / " + d["words"]
     data["Reference"] = o["ref"]
     return "\n".join(f"{k}: {one(v) or '-'}" for k, v in data.items())
@@ -92,6 +94,6 @@ def send_code(ws, address):
 def example(ws):
     """A test email in the real layout. Returns what went wrong, if anything."""
     w = db.row("SELECT * FROM workspaces WHERE id=?", ws)
-    text = body({"delay_id": None, "ref": "test", "data": json.dumps({"Update": "TEST", "Project": w["name"], "Tower": "Tower B", "Stage": "7th floor slab", "Old date": day(db.day(22)), "New date": day(db.day(29)), "Finished on": "", "Reason": "Drawings",
+    text = body({"delay_id": None, "ref": "test", "data": json.dumps({"Update": "TEST", "Project": w["name"], "Tower": "Tower B", "Stage": "7th floor slab", "Old date": day(db.day(22)), "New date": day(db.day(29)), "Work restarts": day(db.day(24)), "Finished on": "", "Reason": "Drawings",
         "Message from site": "1 week delay, drawings late", "Certificate no": "", "Photos": "", "Amount due INR": 19000000, "Flats": 18, "Link": f"{site()}/app" if site() else ""})})
     return send(w["crm_email"], "SITEYES | TEST | Tower B | 7th floor slab", text, secrets.token_hex(6))[2]

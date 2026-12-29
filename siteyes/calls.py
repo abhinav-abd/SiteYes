@@ -90,7 +90,7 @@ def log(s, who, words, voice=False):
     flow.log(ws, sid, who, "call", c["summary"])
     events.track(ws, "call_logged", action=c["action"], by=by)
     known = flow.cause(words) or ("other" if by == "ai" and c["why"] else None)
-    if c["action"] == "move_date": s = act(ws, sid, "siteyes", "delay", plan=c["date"], words=c["why"] if known else "", kind=known)
+    if c["action"] == "move_date": s = act(ws, sid, "siteyes", "delay", plan=c["date"], words=c["why"] if known else "", kind=known, restart=rules.restart(words))
     elif c["action"] == "blocked": s = act(ws, sid, "siteyes", "block", why=c["why"], kind=flow.cause(words))
     else:       # he has been spoken to, so give him another day
         db.run("UPDATE stages SET quiet_since=?, alerted=NULL, due=? WHERE id=? AND status='manager'", db.stamp(), db.day(flow.DAYS["manager"]), sid)

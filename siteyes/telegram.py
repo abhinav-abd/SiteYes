@@ -1,7 +1,7 @@
 """Telegram in and out. Long polling, so no public address is needed."""
 import os, re, secrets, time
 import requests
-from . import calls, db, flow, rules, talk
+from . import calls, db, flow, form, rules, talk
 
 held = {}   # chat id -> message that arrived before we knew which stage it was about
 
@@ -94,11 +94,11 @@ def on_message(m):
     if text.startswith("/start"): return start(chat, text[6:].strip())
     people = me(chat)
     if not people: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
-    if (m.get("voice") or m.get("audio")) and calls.can_hear() and any(p["role"] == "manager" and p["step"] in ("cause", "more") for p in people):
+    if (m.get("voice") or m.get("audio")) and calls.can_hear() and any(p["role"] == "manager" and p["step"] in form.STEPS for p in people):
         try: text = heard(m)[:1000]
         except flow.Refused as no: return api("sendMessage", chat_id=chat, text=str(no))
         m = {k: v for k, v in m.items() if k not in ("voice", "audio")} | {"text": text}       # heard once, so it is words from here on
-    if any(talk.reason(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
+    if any(form.typed(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
     quoted = m.get("reply_to_message", {}).get("message_id")
     asked = quoted and db.row("SELECT * FROM messages WHERE tg_id=? AND person_id IN (%s)" % ",".join(str(p["id"]) for p in people), quoted)
     to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
@@ -177,10 +177,10 @@ def on_button(cb):
         return talk.tell(crm, f"Undone. {flow.title(s)} is back to {db.nice(s['plan'])}.", s)
     if not p: return api("sendMessage", chat_id=chat, text="That request is not open for you.")
     talk.tap(p, s, what)
-    if what.startswith("c-"):       # show his ticks on the same message
+    if what.startswith(form.TAPS):       # show his ticks on the same message. An answered question loses its buttons
         now = flow.stage(s["ws"], s["id"])
-        rows = [] if what == "c-done" and (flow.last_delay(s["id"]) or {}).get("kind") or now["status"] not in ("planned", "blocked", "draft") else keys(talk.ticked(now))
-        api("editMessageReplyMarkup", chat_id=chat, message_id=cb["message"].get("message_id"), reply_markup={"inline_keyboard": rows})
+        left = what.startswith("c-") and now["status"] in ("planned", "blocked", "manager") and not (what == "c-done" and form.sofar(now).get("kind"))
+        api("editMessageReplyMarkup", chat_id=chat, message_id=cb["message"].get("message_id"), reply_markup={"inline_keyboard": keys(talk.press(now, form.buttons(now, "cause"))) if left else []})
 
 def handle(updates):
     """An album arrives as several updates, so read them all before choosing what to do."""

@@ -2,7 +2,7 @@
 import os, re, secrets, sqlite3, time
 from collections import Counter, defaultdict, deque
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
-from . import backup, calls, db, door, events, excel, flow, mail, talk
+from . import backup, calls, db, door, events, excel, flow, form, mail, talk
 from .flow import Refused
 
 SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
@@ -70,7 +70,7 @@ def state(**more):
                       "st": s["status"], "due": s["due"], "fin": s["finished"], "cert": s["cert_no"], "raised": s["raised_at"], "why": s["blocked"], "back": s["sent_back"],
                       "q": s["question"], "hascert": bool(s["cert_file"]), "alert": bool(s["alerted"]) and s["status"] == "manager", "since": s["quiet_since"], "pm": p and p["name"], "phone": p and p["phone"],
                       "done": s["done_on"], "certpdf": (s["cert_file"] or "").endswith(".pdf"),
-                      "moved": {"n": len(real), "old": real[-1]["old"], "new": real[-1]["new"], "kind": real[-1]["kind"], "words": real[-1]["words"]} if real else None, "kinds": (moves[-1]["kind"] or "") if moves else "",
+                      "moved": {"n": len(real), "old": real[-1]["old"], "new": real[-1]["new"], "kind": real[-1]["kind"], "words": real[-1]["words"], "restart": real[-1]["restart"]} if real else None, "kinds": (moves[-1]["kind"] or "") if moves else "",
                       "undo": calls.can_undo(s, logged[0] if logged else None), "calls": [{k: c[k] for k in ("at", "who", "words", "summary", "voice")} for c in logged], "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
                       "certurl": f"/cert/{s['id']}" if s["cert_file"] and s["cert_file"] != "sample" else None,
                       "log": db.rows("SELECT at,who,action,detail FROM history WHERE stage_id=? ORDER BY id DESC LIMIT 30", s["id"])[::-1]})
@@ -80,6 +80,8 @@ def state(**more):
             if p["role"] in CHAT_ROLES:
                 chats[p["role"]] = db.rows("SELECT mine,text,photos,stage_id stage FROM messages WHERE person_id=? ORDER BY id DESC LIMIT 40", p["id"])[::-1]
                 chats[p["role"] + "_step"] = p["step"]
+                asked = p["step"] in form.STEPS and db.row("SELECT * FROM stages WHERE id=? AND ws=?", p["stage_id"], w["id"])
+                chats["quick"] = {"stage": asked["id"], "buttons": form.buttons(asked, p["step"])} if asked else None
     return jsonify(**more, today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "hear": calls.can_hear(), "pics": SAMPLE_PICS if w["sample"] else [],
                        "told": bool(db.row("SELECT 1 FROM feedback WHERE ws=?", w["id"])), "why": [{"kind": k, "n": n} for k, n in sorted(Counter(k for d in db.rows("SELECT kind FROM delays WHERE ws=? AND kind IS NOT NULL", w["id"]) for k in d["kind"].split(",")).items(), key=lambda x: (-x[1], x[0]))],
                        "todo": [] if w["sample"] or g.role != "crm" else door.todo(w["id"], g.person)})
@@ -254,7 +256,7 @@ def create_app():
     def reply():
         p, s = chatting()
         text, n = str(g.body.get("text") or "").strip()[:500], 4 if g.body.get("photos") else 0
-        if not n and not g.body.get("cert") and talk.reason(p, text): return state()
+        if not n and not g.body.get("cert") and form.typed(p, text): return state()
         talk.reply(p, s, text, [("sample", None)] * n, "sample" if g.body.get("cert") else None)
         talk.settle(p, s["id"], text)
         return state()
