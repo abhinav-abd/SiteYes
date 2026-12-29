@@ -1,0 +1,34 @@
+"""python -m siteyes"""
+import os, threading, time
+from pathlib import Path
+
+def load_env(path=".env"):
+    if Path(path).exists():
+        for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"'))
+
+def background():
+    """Telegram and the clock, each in its own thread. Returns the bot's name, or None without a token."""
+    from . import db, talk, telegram
+    db.init()
+    if not os.environ.get("BOT_TOKEN"):
+        print("No BOT_TOKEN: Telegram is off.", flush=True)
+        return None
+    talk.send = telegram.send
+    bot = telegram.api("getMe")
+    if bot: os.environ["BOT_USERNAME"] = bot["username"]
+    def clock():
+        while True:
+            try: talk.clock()
+            except Exception as e: print("Clock failed:", type(e).__name__, flush=True)
+            time.sleep(60)
+    threading.Thread(target=telegram.poll, daemon=True).start()
+    threading.Thread(target=clock, daemon=True).start()
+    return bot and bot["username"]
+
+if __name__ == "__main__":
+    load_env()
+    print("Bot:", background(), flush=True)
+    while True: time.sleep(3600)

@@ -87,7 +87,7 @@ def act(ws, sid, role, action, who=None, **data):
     new, detail = {}, ""
 
     if action == "ask":
-        new = {"status": "engineer", "due": db.day(DAYS["engineer"]), "blocked": None, "question": None}
+        new = {"status": "engineer", "due": db.day(DAYS["engineer"]), "blocked": None, "question": None, "note": None}
         detail = f"Reply by {db.nice(new['due'])}"
     elif action == "remind_me":
         new = {"status": "draft"}
@@ -110,7 +110,7 @@ def act(ws, sid, role, action, who=None, **data):
         plan = past(data.get("plan"), "new date")
         if not db.today() <= plan <= date.fromisoformat(db.day(400)):
             raise Refused("The new date must be from today onwards.")
-        new = {"status": "planned", "plan": plan.isoformat(), "locked": 1, "due": None, "question": None, "round": s["round"] + 1}
+        new = {"status": "planned", "plan": plan.isoformat(), "locked": 1, "due": None, "question": None, "note": None, "round": s["round"] + 1}
         detail = f"New date {db.nice(new['plan'])}"
     elif action == "block":
         why = (data.get("why") or "").strip()[:200]
@@ -133,7 +133,7 @@ def act(ws, sid, role, action, who=None, **data):
         if not why:
             raise Refused("Give a reason.")
         new = {"status": "engineer", "due": db.day(DAYS["engineer"]), "sent_back": why, "finished": None, "cert_no": None,
-               "cert_file": None, "round": s["round"] + 1}
+               "cert_file": None, "note": None, "round": s["round"] + 1}
         detail = why
     elif action == "raise":
         new = {"status": "raised", "due": None, "raised_at": db.stamp()}
