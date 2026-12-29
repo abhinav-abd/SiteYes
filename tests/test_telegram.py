@@ -109,9 +109,32 @@ def test_blocked_takes_several_reasons_and_details(tg, ws, sid):
     assert len(db.rows("SELECT 1 FROM delays")) == 1
 
 def test_other_news_after_the_reason_is_not_taken_as_a_detail(tg, ws, sid):
-    ask(ws, sid); tg.msg(1, "3 days more, labour short"); tg.msg(1, "slab will be ready by " + db.nice(db.day(9)) + ", labour is back"); tg.tap(1, f"pick:{sid}")
+    ask(ws, sid); tg.msg(1, "3 days more, labour short"); tg.msg(1, "slab will be ready by " + db.nice(db.day(9)) + ", labour is back")
     assert flow.stage(ws, sid)["plan"] == db.day(9)
-    tg.msg(1, "slab cast done today"); assert "Which stage" in tg.said(1)[-1]
+    tg.msg(1, "slab cast done today"); assert "4 photos" in tg.said(1)[-1]
+
+def test_a_corrected_date_keeps_the_reasons_and_does_not_start_again(tg, ws, sid):
+    ask(ws, sid); was = flow.stage(ws, sid)["plan"]; tg.msg(1, "3 days more"); tg.tap(1, f"c-material:{sid}"); tg.tap(1, f"c-done:{sid}")
+    tg.msg(1, "Heavy rain, staff not able to come to site"); n = len(tg.said(1))
+    tg.msg(1, f"work will resume on {db.nice(db.day(7)).replace(' ', '-')} and finish by {db.nice(db.day(9))}")
+    said = tg.said(1)[n:]; assert len(said) == 1 and "Which stage" not in said[0] and "What is the reason" not in said[0] and db.nice(db.day(9)) in said[0]
+    d = db.rows("SELECT * FROM delays"); assert len(d) == 1 and (d[0]["old"], d[0]["new"]) == (was, db.day(9)) and "material" in d[0]["kind"] and "Heavy rain" in d[0]["words"]
+    assert "Heavy rain" in tg.said(5)[-1]
+
+def test_only_a_resume_date_asks_for_the_finish(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "3 days more, labour short"); tg.msg(1, f"work will resume on {db.nice(db.day(7))}")
+    assert flow.stage(ws, sid)["plan"] == db.day(3) and "When will the work finish" in tg.said(1)[-1]
+    tg.msg(1, db.nice(db.day(9))); assert flow.stage(ws, sid)["plan"] == db.day(9) and flow.last_delay(sid)["kind"] == "labour"
+
+def test_the_conversation_stays_on_its_stage_unless_he_names_another_or_stops(tg, ws, sid):
+    two = flow.add_stage(ws, "C", "7th floor slab", db.day(20)); ask(ws, sid); tg.msg(1, "3 days more, labour short")
+    tg.msg(1, "4 days more"); assert flow.stage(ws, sid)["plan"] == db.day(4)
+    tg.msg(1, "Tower C 2 days delay"); assert "Which stage" in tg.said(1)[-1] and flow.stage(ws, sid)["plan"] == db.day(4)
+    telegram.held.clear(); db.run("UPDATE messages SET at='2020-01-01 09:00'"); tg.msg(1, "5 days more"); assert "Which stage" in tg.said(1)[-1]
+
+def test_a_later_delay_is_a_new_one(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "3 days more, labour short"); db.run("UPDATE delays SET at='2020-01-01 09:00'")
+    tg.msg(1, "5 days more"); assert len(db.rows("SELECT * FROM delays")) == 2 and "What is the reason" in tg.said(1)[-1]
 
 def test_details_can_be_a_voice_note(tg, ws, sid, monkeypatch):
     monkeypatch.setenv("SPEECH_KEY", "k"); monkeypatch.setattr(telegram, "fetch", lambda f: b"x"); monkeypatch.setattr(calls, "transcribe", lambda d, n: "steel ka truck nahi aaya")
@@ -119,7 +142,7 @@ def test_details_can_be_a_voice_note(tg, ws, sid, monkeypatch):
     assert flow.last_delay(sid)["words"] == "steel ka truck nahi aaya" and flow.last_delay(sid)["kind"] == "material"
 
 def test_a_new_date_after_the_reason_question_still_counts_as_a_new_date(tg, ws, sid):
-    ask(ws, sid); tg.msg(1, "3 days more"); tg.msg(1, "1 week delay"); tg.tap(1, f"pick:{sid}")
+    ask(ws, sid); tg.msg(1, "3 days more"); tg.msg(1, "1 week delay")
     assert flow.stage(ws, sid)["plan"] == db.day(10)
 
 def test_a_call_can_be_undone_from_telegram_until_something_else_happens(tg, ws, sid):
@@ -135,8 +158,7 @@ def test_new_date_and_blocked_reach_the_crm_team(tg, ws, sid):
     s = flow.stage(ws, sid); assert (s["status"], s["plan"]) == ("planned", db.day(3)) and "delayed" in tg.said(5)[-1]
     ask(ws, sid); tg.tap(1, f"why:{sid}"); tg.msg(1, "steel not delivered")
     assert status(ws, sid) == "blocked" and "steel not delivered" in tg.said(5)[-1]
-    tg.msg(1, "5 din lagenge"); assert "Which stage" in tg.said(1)[-1]
-    tg.tap(1, f"pick:{sid}"); assert flow.stage(ws, sid)["plan"] == db.day(5)
+    tg.msg(1, "5 din lagenge"); assert flow.stage(ws, sid)["plan"] == db.day(5) and "What is the reason" not in tg.said(1)[-1]
 
 def test_he_can_report_a_delay_before_he_is_asked(tg, ws):
     far = flow.add_stage(ws, "B", "8th floor slab", db.day(20))

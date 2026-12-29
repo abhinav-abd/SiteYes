@@ -114,7 +114,8 @@ def on_message(m):
         ahead = stages(people, "manager", "status IN ('planned','draft','blocked')")
         news = m.get("photo") or m.get("document") or m.get("voice") or m.get("audio") or rules.read(text)[0]
         if not ahead or not news: return api("sendMessage", chat_id=chat, text="Nothing is waiting for you. To report a delay early, type it here, like: 1 week delay.")
-        return pick(chat, m, ahead, "Which stage is this about?")
+        same = chat not in held and talk.talking(ahead, text)       # still the same conversation, so do not ask
+        return take(*same, m, text) if same else pick(chat, m, ahead, "Which stage is this about?")
     chosen = [x for x in waiting if x[0]["stage_id"] == x[1]["id"]]
     if not chosen and len(waiting) > 1: return pick(chat, m, waiting, "Which stage is this about?")
     return take(*(chosen or waiting)[0], m, text)

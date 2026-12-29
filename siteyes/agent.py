@@ -21,6 +21,7 @@ The project manager is the only contact on site. Read his latest reply and the h
 Rules:
 - Replies are short, in English, Hindi or Marathi, often mixed. "kal" means yesterday with finished work ("kal cast hua") and tomorrow with future work ("kal tak ho jayega").
 - "1 week delay" means a new date one week after the planned date, or after today if the planned date has passed.
+- date is always the day the work finishes, never the day it starts, resumes or material arrives. "Resume on 5 Jan and finish by 7 Jan" is 7 Jan. If he only says when work resumes, ask when it will finish.
 - Never guess a date. "Finished" without a date: ask for the date. Work left to do, even a little, means it is not finished.
 - ready needs {flow.PHOTOS_NEEDED} photos and the architect's certificate. If something is missing, ask for one thing at a time: the finish date, then the photos, then the certificate.
 - Write questions as one short plain sentence in the language he used. Dates are YYYY-MM-DD.
