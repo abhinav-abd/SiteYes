@@ -35,18 +35,18 @@ def floor_of(name):
 def new_sample():
     ws = flow.new_workspace("Sample project", sample=True)
     for name, role in (("You", "crm"), ("Dev", "manager"), ("Sunny", "sales")): flow.add_person(ws, name, role)
-    def seed(tower, name, plan, amount, flats, photos=False, units=(), **more):
-        sid = flow.add_stage(ws, tower, name, plan, flats=flats, price=amount * 10, share=10, units=units)       # 10% of the flats' price
+    def seed(tower, name, plan, flats, photos=False, units=(), **more):
+        sid = flow.add_stage(ws, tower, name, plan, flats=flats, units=units)       # no amounts: the CRM has those
         if more: db.run(f"UPDATE stages SET {','.join(k + '=?' for k in more)} WHERE id=?", *more.values(), sid)
         if photos:
             for n in range(4): db.run("INSERT INTO photos(stage_id,round,file_id) VALUES(?,1,'sample')", sid)
         return sid
     d = db.day
-    ready = seed("B", "7th floor slab", d(-1), 1.9, 18, True, status="crm", due=d(1), finished=d(-1), cert_no="AC-042", cert_file="sample")
-    seed("A", "3rd floor flooring", d(2), .4, 4, units=("301", "302", "303", "304"))
-    late = seed("E", "4th floor slab", d(-1), 1.2, 16, status="manager", due=d(-1), quiet_since=d(-1) + " 09:00", alerted=db.stamp())
-    seed("B", "8th floor slab", d(22), 1.9, 18, locked=1)
-    raised = seed("C", "Plinth", d(-13), .8, 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", raised_at=d(-9))
+    ready = seed("B", "7th floor slab", d(-1), 18, True, status="crm", due=d(1), finished=d(-1), cert_no="AC-042", cert_file="sample")
+    seed("A", "3rd floor flooring", d(2), 4, units=("301", "302", "303", "304"))
+    late = seed("E", "4th floor slab", d(-1), 16, status="manager", due=d(-1), quiet_since=d(-1) + " 09:00", alerted=db.stamp())
+    seed("B", "8th floor slab", d(22), 18, locked=1)
+    raised = seed("C", "Plinth", d(-13), 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", raised_at=d(-9))
     db.run("DELETE FROM history WHERE ws=?", ws)
     db.run("INSERT INTO delays(ws,stage_id,at,old,new,kind,words) VALUES(?,?,?,?,?,'drawings','Drawings came late from the architect')", ws, late, d(-9) + " 10:20", d(-8), d(-1))
     for sid, steps in ((ready, ((-4, "11:00", "SiteYes", "ask", f"Reply by {db.nice(d(-3))}"), (-1, "17:40", "SiteYes", "finish", f"Finished {db.nice(d(-1))}"))),

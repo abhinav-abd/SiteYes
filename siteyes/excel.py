@@ -143,4 +143,4 @@ def undo(ws):
 def sample():
     """A small plan with two mistakes in it, to show what happens."""
     f = lambda n: (db.today() + timedelta(days=n)).strftime("%d %b %Y")
-    return "\n".join(["Project plan,,,,,,", "Tower,Stage,Planned finish,Flat price (cr),Flats sold,Share %,Flat numbers", f"C,Booking,{f(1)},1,12,10,", f"C,2nd floor slab,{f(27)},1,12,10,", f"C,2nd floor brickwork,{f(45)},1,4,5,201-204", f"D,14th floor slab,{f(1)},1,24,10,", "A,10th floor slab,,1.05,20,10,", f"B,7th floor slab,{f(3)},1.05,18,10,"]).encode()
+    return "\n".join(["Project plan,,,", "Tower,Stage,Planned finish,Flat numbers", f"C,Booking,{f(1)},", f"C,2nd floor slab,{f(27)},", f"C,2nd floor brickwork,{f(45)},201-204", f"D,14th floor slab,{f(1)},", "A,10th floor slab,,", f"B,7th floor slab,{f(3)},"]).encode()
