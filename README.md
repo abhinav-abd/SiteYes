@@ -16,7 +16,7 @@ Check the AI on 36 replies (needs `ANTHROPIC_API_KEY`): `python tests/check_agen
 Any host works if it runs a Dockerfile, stays on and has a disk.
 1. On railway.com choose **New project**, **Deploy from GitHub repo**, and pick this repository.
 2. In the service, add a **Volume** with mount path `/data`. Without it, every update deletes your data.
-3. Under **Variables**, add `BOT_TOKEN` and `ADMIN_KEY` (at least 16 random characters). Add `ANTHROPIC_API_KEY` for the AI, `POSTHOG_KEY` for analytics and `SPEECH_KEY` for voice notes.
+3. Under **Variables**, add `BOT_TOKEN` and `ADMIN_KEY` (at least 16 random characters). Add `ANTHROPIC_API_KEY` for the AI, `POSTHOG_KEY` for analytics `SPEECH_KEY` for voice notes and `RESEND_KEY` for stage updates by email.
 4. Under **Settings, Networking**, choose **Generate domain**. Open the address: the website should load.
 5. Stop any copy of the bot on your own computer. Only one copy may use a bot token.
 
@@ -37,6 +37,7 @@ Forgot a password? A CRM team member can make a new link on the People page. If 
 | `rules.py` | Reads replies without AI |
 | `talk.py` | What SiteYes says, reminders and alerts |
 | `calls.py` | Call notes and voice notes, turned into a summary |
+| `mail.py` | Stage updates by email, in one fixed layout |
 | `telegram.py` | Telegram in and out |
 | `web.py`, `door.py` | Website, app, login and people |
 | `backup.py` | Backups |

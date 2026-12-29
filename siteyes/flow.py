@@ -71,7 +71,7 @@ def delete_workspace(ws):
     """Everything in it, files included."""
     files = [x["name"] for x in db.rows("SELECT p.name FROM photos p JOIN stages s ON s.id=p.stage_id WHERE s.ws=? AND p.name IS NOT NULL", ws)]
     files += [x["cert_file"].split(":")[2] for x in db.rows("SELECT cert_file FROM stages WHERE ws=? AND cert_file LIKE '%:%:%'", ws)]
-    for t in ("messages", "history", "calls", "delays", "stages", "people"): db.run(f"DELETE FROM {t} WHERE ws=?", ws)
+    for t in ("messages", "history", "calls", "delays", "outbox", "stages", "people"): db.run(f"DELETE FROM {t} WHERE ws=?", ws)
     db.run("DELETE FROM feedback WHERE ws=? AND sample=0", ws)
     db.run("UPDATE feedback SET ws=NULL WHERE ws=?", ws)       # what sample visitors told us stays, without the project
     db.run("DELETE FROM workspaces WHERE id=?", ws)

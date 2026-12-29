@@ -2,7 +2,7 @@
 It does not know about Telegram: `send` is set by telegram.py, and the sample chat works without it."""
 import os
 from datetime import datetime, timedelta
-from . import backup, db, events, flow, rules
+from . import backup, db, events, flow, mail, rules
 from .flow import Refused, act, title
 
 send = None          # send(person, text, buttons, photos, file) -> message id, or None if it failed
@@ -154,16 +154,19 @@ def carry_out(p, s, choice):
         s = act(ws, sid, "siteyes", "delay", plan=choice["date"], words=words if known else "", kind=known)
         step(p, None if known else "cause", sid)
         alert(s, f"{title(s)} is delayed. Was {db.nice(old)}, now {db.nice(s['plan'])}.{f' {words}' if known else ''}")
+        mail.queue(s, "DELAYED", flow.last_delay(sid), choice.get("words") or words)
         tell(p, f"Noted: new date {db.nice(s['plan'])}. The CRM team can see it, and I will ask you again on that day." + ("" if known else "\nWhat is the reason?"), s, () if known else press(s, REASONS))
     elif kind == "ready":
         s = act(ws, sid, "siteyes", "finish", finished=choice["date"])
         step(p, None)
         alert(s, f"{title(s)} is ready for demand.{money(s)} The photos and certificate are in SiteYes.")
+        mail.queue(s, "READY")
         tell(p, f"Thank you. Finished {db.nice(s['finished'])}. The CRM team can raise the demand. If that date is wrong, tell them.", s)
     elif kind == "blocked":
         s = act(ws, sid, "siteyes", "block", why=choice["why"])
         step(p, None)
         alert(s, f"{title(s)} is blocked: {s['blocked']}.{money(s)}")
+        mail.queue(s, "BLOCKED", {"kind": flow.last_delay(sid)["kind"]}, s["blocked"])
         tell(p, "Told the CRM team. When you have a new date, type it here.", s)
     elif kind == "ask_crm":
         db.run("UPDATE stages SET question=?, ask_key=NULL WHERE id=?", choice["question"][:300], sid)
@@ -203,6 +206,7 @@ def nobody(s, p):
     name = p["name"] if p else "the project manager"
     flow.log(s["ws"], s["id"], "SiteYes", "no reply", f"No reply from {name} for 1 day")
     events.track(s["ws"], "no_reply")
+    mail.queue(s, "NO REPLY", note=f"No reply from {name} for 1 day. Please call{' ' + p['phone'] if p and p['phone'] else ''}")
     alert(s, f"No reply from {name} for 1 day about {title(s)}.{money(s)}\nPlease call{' ' + p['phone'] if p and p['phone'] else ''}. After the call, reply to this message with a voice note or a short text. I will log it and update the stage.")
 
 from . import agent   # last, because the agent uses words() above

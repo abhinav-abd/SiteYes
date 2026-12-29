@@ -2,7 +2,7 @@
 After the call, someone from the CRM team types what was said, or sends a voice note. The agent writes the summary and updates the stage."""
 import json, os
 import requests
-from . import agent, db, events, flow, rules, talk
+from . import agent, db, events, flow, mail, rules, talk
 from .flow import Refused, act, title
 
 AUDIO = {"ogg", "oga", "mp3", "m4a", "mp4", "wav", "webm", "aac", "flac", "opus", "amr", "3gp"}
@@ -73,7 +73,9 @@ def undo(s, who):
     db.run("DELETE FROM delays WHERE stage_id=? AND id>?", s["id"], old["delay"])
     db.run("DELETE FROM calls WHERE id=?", c["id"])
     flow.log(s["ws"], s["id"], who, "call undone", c["summary"])
+    was = s["plan"]
     s, p = flow.stage(s["ws"], s["id"]), talk.contact(s)
+    mail.withdraw(s, old.get("mail"), was)
     if p: talk.tell(p, f"{who} took back the note about {title(s)}. The planned date is {db.nice(s['plan'])}.", s)
     return s
 
@@ -93,7 +95,10 @@ def log(s, who, words, voice=False):
     else:       # he has been spoken to, so give him another day
         db.run("UPDATE stages SET quiet_since=?, alerted=NULL, due=? WHERE id=? AND status='manager'", db.stamp(), db.day(flow.DAYS["manager"]), sid)
         s = flow.stage(ws, sid)
-    db.run("UPDATE calls SET undo=? WHERE id=?", json.dumps({"was": was, "now": picture(s), "delay": delay}), call)
+    sent = None
+    if c["action"] == "move_date": sent = mail.queue(s, "DELAYED", flow.last_delay(sid), "Call: " + c["summary"])
+    elif c["action"] == "blocked": sent = mail.queue(s, "BLOCKED", {"kind": flow.last_delay(sid)["kind"]}, "Call: " + c["summary"])
+    db.run("UPDATE calls SET undo=? WHERE id=?", json.dumps({"was": was, "now": picture(s), "delay": delay, "mail": sent}), call)
     p = talk.contact(s)
     if p:
         need = rules.missing(len(flow.photos(s)), s["cert_file"]) if c["action"] == "will_send" and s["status"] == "manager" else ""

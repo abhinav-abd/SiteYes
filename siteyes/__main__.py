@@ -11,8 +11,14 @@ def load_env(path=".env"):
 
 def background():
     """Telegram and the clock, each in its own thread. Returns the bot's name, or None without a token."""
-    from . import db, talk, telegram
+    from . import db, mail, talk, telegram
     db.init()
+    def post():
+        while True:
+            try: mail.flush()
+            except Exception as e: print("Email failed:", type(e).__name__, flush=True)
+            time.sleep(10)
+    if mail.on(): threading.Thread(target=post, daemon=True).start()
     if not os.environ.get("BOT_TOKEN"):
         print("No BOT_TOKEN: Telegram is off.", flush=True)
         return None

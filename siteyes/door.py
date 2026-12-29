@@ -4,7 +4,7 @@ from urllib.parse import quote
 from flask import abort, g, redirect, request, session, send_file
 from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
-from . import backup, db, events, flow
+from . import backup, db, events, flow, mail
 
 ROLES = {"manager": "Project manager", "crm": "CRM team", "sales": "Sales"}
 WEB_ROLES = ("crm", "sales")
@@ -71,6 +71,39 @@ def todo(ws, me):
     out += [(f"Add {p['name']}’s phone number, for when there is no reply", "/people") for p in pms if not p["phone"]]
     if not me["chat_id"]: out.append(("Turn on your own alerts in Telegram, or you will miss it when someone should call", alerts_link(me)))
     return out
+
+def mail_part():
+    """Where the CRM team turns on stage updates by email."""
+    if not mail.on(): return ""
+    w, act = g.ws, lambda what, words, more="", quiet=True: Markup('<form method="post">{}<input type="hidden" name="what" value="{}">{}<button{}>{}</button></form>').format(token(), what, more, Markup(' class="quiet"') if quiet else "", words)
+    out = Markup("<h2 id=\"mail\">Stage updates by email</h2><p>SiteYes sends one email when a stage is ready, delayed or blocked, or when nobody replied for a day. Every email has the same layout, so your CRM can filter it.</p>")
+    if w["crm_email"]:
+        last = db.row("SELECT * FROM outbox WHERE ws=? AND (sent_at IS NOT NULL OR error IS NOT NULL) ORDER BY id DESC LIMIT 1", w["id"])
+        out += Markup("<p>On for <b>{}</b>.{}</p>").format(w["crm_email"], "" if not last else f" Last sent {db.nice(last['sent_at'])}, {last['sent_at'][11:]}." if last["sent_at"] else f" The last email was not sent. {last['error']}")
+        out += act("mail_test", "Send a test email", quiet=False) + act("mail_off", "Turn off")
+    if w["mail_new"]: return out + Markup("<p>We sent a 6 digit code to <b>{}</b>.</p>").format(w["mail_new"]) + act("mail_code", "Turn on email updates", field("Code", "code", inputmode="numeric", maxlength=6), False) + act("mail_stop", "Use another address")
+    return out + act("mail_new", "Send me a code", field("Change the email address" if w["crm_email"] else "CRM team’s email address", "address", "email", maxlength=120), bool(w["crm_email"]))
+
+def mail_change(what, f, too_many):
+    """Returns (what went wrong, what went right)."""
+    ws = g.ws["id"]
+    if what in ("mail_new", "mail_test") and too_many("mail", 6, 3600): return "Too many emails this hour. Please try later.", ""
+    if what == "mail_new":
+        to = f("address").lower()
+        if not re.fullmatch(r"[^@\s<>,;\"]+@[^@\s<>,;\"]+\.[a-z]{2,}", to): return "Check the email address.", ""
+        return mail.send_code(ws, to), "Code sent. Check the inbox and the spam folder."
+    if what == "mail_code":
+        if too_many("mailcode", 8, 900): return "Too many tries. Please wait 15 minutes.", ""
+        if not g.ws["mail_code"] or not hmac.compare_digest(f("code").encode(), g.ws["mail_code"].encode()): return "That code is not right.", ""
+        db.run("UPDATE workspaces SET crm_email=mail_new, mail_new=NULL, mail_code=NULL WHERE id=?", ws)
+        return "", "Email updates are on."
+    if what == "mail_test" and g.ws["crm_email"]: return mail.example(ws), "Test email sent. Check the inbox and the spam folder."
+    if what == "mail_stop": db.run("UPDATE workspaces SET mail_new=NULL, mail_code=NULL WHERE id=?", ws)
+    if what == "mail_off":
+        db.run("DELETE FROM outbox WHERE ws=? AND sent_at IS NULL", ws)
+        db.run("UPDATE workspaces SET crm_email=NULL WHERE id=?", ws)
+        return "", "Email updates are off."
+    return "", ""
 
 def tg_link(code): return f"https://t.me/{os.environ.get('BOT_USERNAME', 'your_bot')}?start={code}"
 
@@ -189,9 +222,14 @@ def add_pages(app, enter, too_many):
     @app.route("/account", methods=["GET", "POST"])
     def account():
         if (stop := need()): return stop
-        wrong = ""
+        wrong = good = ""
         if posted():
-            if too_many("account", 10, 900): wrong = "Too many tries. Please wait 15 minutes."
+            if f("what").startswith("mail_"):
+                if g.role != "crm" or not mail.on(): abort(403)
+                wrong, good = mail_change(f("what"), f, too_many)
+                if wrong: good = ""
+                g.ws = db.row("SELECT * FROM workspaces WHERE id=?", g.ws["id"])
+            elif too_many("account", 10, 900): wrong = "Too many tries. Please wait 15 minutes."
             elif not check_password_hash(g.person["pw"], request.form.get("password", "")): wrong = "That is not your current password."
             elif f("what") == "password":
                 if not (wrong := problem(request.form.get("new", ""), g.person["email"])):
@@ -209,14 +247,15 @@ def add_pages(app, enter, too_many):
         now = lambda: field("Current password", "password", "password", autocomplete="current-password")
         remove = Markup('<h2>Delete this project</h2><p>This deletes every stage, photo, certificate and person in {}. It cannot be undone.</p><form method="post">{}<input type="hidden" name="what" value="delete">{}<button class="quiet">Delete project for good</button></form>').format(
             g.ws["name"], token(), Markup('<label for="dp">Current password<input id="dp" name="password" type="password" required autocomplete="current-password"></label>')) if g.role == "crm" else ""
-        return page("Account", Markup('<h1>Account</h1><p>{}, {}. {}</p><form method="post" action="/logout">{}<button class="quiet">Log out</button></form>{}{}<h2>Change password</h2><form method="post">{}<input type="hidden" name="what" value="password">{}{}<button>Change password</button></form>{}<p><a href="/app">Go to your stages</a></p>').format(
-            g.person["name"], ROLES[g.role], g.person["email"], token(), alerts, error(wrong), token(), now(), field("New password", "new", "password", note="At least 10 characters", minlength=10, autocomplete="new-password"), remove), 400 if wrong else 200)
+        return page("Account", Markup('<h1>Account</h1>{}{}<p>{}, {}. {}</p><form method="post" action="/logout">{}<button class="quiet">Log out</button></form>{}{}<h2>Change password</h2><form method="post">{}<input type="hidden" name="what" value="password">{}{}<button>Change password</button></form>{}<p><a href="/app">Go to your stages</a></p>').format(
+            error(wrong), Markup('<p role="status"><b>{}</b></p>').format(good) if good else "", g.person["name"], ROLES[g.role], g.person["email"], token(), alerts, mail_part() if g.role == "crm" else "", token(), now(), field("New password", "new", "password", note="At least 10 characters", minlength=10, autocomplete="new-password"), remove), 400 if wrong else 200)
 
     @app.get("/privacy")
     def privacy():
         ai = "The project manager's replies, call notes and the stage's history, but not photos or certificates, are sent to Anthropic's Claude to choose the next step." if os.environ.get("ANTHROPIC_API_KEY") else "Replies are read by fixed rules on our server. They are not sent to an AI company."
         voice = f" Voice notes and call recordings are sent to {os.environ.get('SPEECH_NAME', 'Groq')} to turn them into text. SiteYes keeps the text and not the recording. Tell the other person before you record a call." if os.environ.get("SPEECH_KEY") else ""
-        return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, the project manager's phone number, Telegram chat numbers, stages, replies, notes from calls, site photos and certificates. Only people in your project can see them.</p><p>Messages to the project manager go through Telegram. {}{}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>We count which steps projects reach, without names, notes or photos{}. If you send us a comment about SiteYes, the SiteYes team reads it. A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai, voice, ", and send those counts to PostHog" if os.environ.get("POSTHOG_KEY") else ""))
+        post = " If the CRM team turns on email updates, stage details and the project manager's message are sent to the address they chose, through Resend." if mail.on() else ""
+        return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, the project manager's phone number, Telegram chat numbers, stages, replies, notes from calls, site photos and certificates. Only people in your project can see them.</p><p>Messages to the project manager go through Telegram. {}{}{}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>We count which steps projects reach, without names, notes or photos{}. If you send us a comment about SiteYes, the SiteYes team reads it. A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai, voice, post, ", and send those counts to PostHog" if os.environ.get("POSTHOG_KEY") else ""))
 
     @app.route("/admin", methods=["GET", "POST"])
     def admin():
