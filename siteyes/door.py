@@ -5,7 +5,7 @@ from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
 from . import backup, db, events, flow
 
-ROLES = {"engineer": "Site engineer", "architect": "Architect", "vp": "VP", "manager": "Project manager", "crm": "CRM team", "sales": "Sales"}
+ROLES = {"manager": "Project manager", "crm": "CRM team", "sales": "Sales"}
 WEB_ROLES = ("crm", "sales")
 NOBODY = generate_password_hash(secrets.token_hex(8))      # so a wrong email takes as long as a wrong password
 CSS = """:root{--deep:#0a2a1e;--ink:#0b1f17;--pale:#f3f2ed;--line:#cfcec6;--orange:#ff6b2c}*{box-sizing:border-box;min-width:0}
@@ -48,7 +48,9 @@ def log_in(p):
 
 def invite(p):
     if p["role"] in WEB_ROLES: return request.url_root.rstrip("/") + "/join/" + p["code"]
-    return f"https://t.me/{os.environ.get('BOT_USERNAME', 'your_bot')}?start={p['code']}"
+    return tg_link(p["code"])
+
+def tg_link(code): return f"https://t.me/{os.environ.get('BOT_USERNAME', 'your_bot')}?start={code}"
 
 def admin_ok(given):
     key = os.environ.get("ADMIN_KEY", "")
@@ -82,7 +84,7 @@ def add_pages(app, enter, too_many):
                 _, pid = db.run("INSERT INTO people(ws,name,role,email,pw) VALUES(?,?,'crm',?,?)", ws, f("name")[:60], email, generate_password_hash(pw))
                 log_in(db.row("SELECT * FROM people WHERE id=?", pid))
                 return redirect("/people")
-        return page("Sign up", Markup('<h1>Use SiteYes on your project</h1><p>You will be the CRM team for this project. Next, you add your engineer, architect and VP.</p>{}<form method="post">{}{}{}{}{}<button>Create project</button></form><p><a href="/login">I have an account</a></p><p>By signing up you agree to how we <a href="/privacy">keep your data</a>.</p>').format(
+        return page("Sign up", Markup('<h1>Use SiteYes on your project</h1><p>You will be the CRM team for this project. Next, you add your project manager.</p>{}<form method="post">{}{}{}{}{}<button>Create project</button></form><p><a href="/login">I have an account</a></p><p>By signing up you agree to how we <a href="/privacy">keep your data</a>.</p>').format(
             error(wrong), token(), field("Your name", "name", value=f("name"), maxlength=60, autocomplete="name"), field("Project name", "project", value=f("project"), maxlength=80),
             field("Work email", "email", "email", f("email"), autocomplete="email"), field("Password", "password", "password", note="At least 10 characters", minlength=10, autocomplete="new-password")), 400 if wrong else 200)
 
@@ -135,23 +137,23 @@ def add_pages(app, enter, too_many):
             if what == "add":
                 if not f("name") or f("role") not in ROLES: wrong = "Give a name and a role."
                 elif db.row("SELECT COUNT(*) n FROM people WHERE ws=?", ws)["n"] >= 100: wrong = "This project already has 100 people."
-                else: flow.add_person(ws, f("name")[:60], f("role"), re.sub(r"^tower\s+", "", f("tower"), flags=re.I)[:40] if f("role") == "engineer" else "")
+                else: flow.add_person(ws, f("name")[:60], f("role"), re.sub(r"^tower\s+", "", f("tower"), flags=re.I)[:40] if f("role") == "manager" else "", re.sub(r"[^\d+ ]", "", f("phone"))[:20])
             elif p and what == "link" and p["id"] != g.person["id"]:       # the old device or password stops working
-                db.run("UPDATE people SET code=?, chat_id=NULL, pw=NULL, step=NULL WHERE id=?", secrets.token_urlsafe(12), p["id"])
+                db.run("UPDATE people SET code=?, tgcode=NULL, chat_id=NULL, pw=NULL, step=NULL WHERE id=?", secrets.token_urlsafe(12), p["id"])
             elif p and what == "remove" and p["id"] != g.person["id"]:
                 db.run("DELETE FROM messages WHERE person_id=?", p["id"])
                 db.run("DELETE FROM people WHERE id=?", p["id"])
             if not wrong: return redirect("/people")
         rows = Markup("")
-        for p in db.rows("SELECT * FROM people WHERE ws=? ORDER BY CASE role WHEN 'engineer' THEN 1 WHEN 'architect' THEN 2 WHEN 'vp' THEN 3 WHEN 'manager' THEN 4 ELSE 5 END, id", ws):
-            role = ROLES[p["role"]] + (f", Tower {p['tower']}" if p["tower"] else "")
+        for p in db.rows("SELECT * FROM people WHERE ws=? ORDER BY CASE role WHEN 'manager' THEN 1 ELSE 2 END, id", ws):
+            role = ROLES.get(p["role"], "No longer used") + (f", Tower {p['tower']}" if p["tower"] else "") + (f", {p['phone']}" if p["phone"] else "")
             if p["code"]: how = Markup("<span>Send this link to {} only. It works once.</span><code>{}</code>").format(p["name"], invite(p))
             else: how = Markup("<span>{}</span>").format("Joined on Telegram" if p["chat_id"] else p["email"] or "")
             tools = "" if p["id"] == g.person["id"] else Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}">{l}<button class="quiet" name="what" value="remove">Remove</button></form>').format(
                 t=token(), i=p["id"], l="" if p["code"] else Markup('<button class="quiet" name="what" value="link">New link</button>'))
             rows += Markup("<li><b>{}</b><span>{}</span>{}{}</li>").format(p["name"], role, how, tools)
         options = Markup("").join(Markup('<option value="{}">{}</option>').format(k, v) for k, v in ROLES.items())
-        return page("People", Markup('<h1>People on {}</h1><p>SiteYes messages the engineer, architect, VP and project manager on Telegram. The CRM team and Sales use this website.</p><ul>{}</ul><h2>Add a person</h2>{}<form method="post">{}<input type="hidden" name="what" value="add">{}<label for="role">Role<select id="role" name="role">{}</select></label><label for="tower">Tower<small>Only for an engineer who handles one tower. Leave empty for all.</small><input id="tower" name="tower" maxlength="40"></label><button>Add person</button></form><p><a href="/app">Go to your stages</a></p>').format(
+        return page("People", Markup('<h1>People on {}</h1><p>SiteYes asks the project manager on Telegram. The CRM team and Sales use this website.</p><ul>{}</ul><h2>Add a person</h2>{}<form method="post">{}<input type="hidden" name="what" value="add">{}<label for="role">Role<select id="role" name="role">{}</select></label><label for="tower">Tower<small>Only if this project manager handles one tower. Leave empty for all.</small><input id="tower" name="tower" maxlength="40"></label><label for="phone">Project manager’s phone<small>Shown to the CRM team when there is no reply and someone should call.</small><input id="phone" name="phone" type="tel" maxlength="20"></label><button>Add person</button></form><p><a href="/app">Go to your stages</a></p>').format(
             g.ws["name"], rows, error(wrong), token(), field("Name", "name", maxlength=60), options), 400 if wrong else 200)
 
     @app.route("/account", methods=["GET", "POST"])
@@ -170,16 +172,24 @@ def add_pages(app, enter, too_many):
                 flow.delete_workspace(g.ws["id"])
                 session.clear()
                 return page("Deleted", "<h1>Your project is deleted</h1><p>Its stages, photos, certificates and people are gone from SiteYes. Daily backups are overwritten within 7 days.</p>")
+        p, alerts = g.person, ""
+        if p["role"] == "crm" and p["chat_id"]: alerts = Markup("<h2>Alerts on Telegram</h2><p>You get a message when a stage is ready, delayed or blocked, or when someone should call the project manager.</p>")
+        elif p["role"] == "crm":
+            if not p["tgcode"]:
+                p["tgcode"] = secrets.token_urlsafe(12)
+                db.run("UPDATE people SET tgcode=? WHERE id=?", p["tgcode"], p["id"])
+            alerts = Markup('<h2>Alerts on Telegram</h2><p>Get a message when someone should call the project manager. You can answer it with a voice note.</p><p><a href="{}">Turn on alerts in Telegram</a></p>').format(tg_link(p["tgcode"]))
         now = lambda: field("Current password", "password", "password", autocomplete="current-password")
         remove = Markup('<h2>Delete this project</h2><p>This deletes every stage, photo, certificate and person in {}. It cannot be undone.</p><form method="post">{}<input type="hidden" name="what" value="delete">{}<button class="quiet">Delete project for good</button></form>').format(
             g.ws["name"], token(), Markup('<label for="dp">Current password<input id="dp" name="password" type="password" required autocomplete="current-password"></label>')) if g.role == "crm" else ""
-        return page("Account", Markup('<h1>Account</h1><p>{}, {}. {}</p><form method="post" action="/logout">{}<button class="quiet">Log out</button></form>{}<h2>Change password</h2><form method="post">{}<input type="hidden" name="what" value="password">{}{}<button>Change password</button></form>{}<p><a href="/app">Go to your stages</a></p>').format(
-            g.person["name"], ROLES[g.role], g.person["email"], token(), error(wrong), token(), now(), field("New password", "new", "password", note="At least 10 characters", minlength=10, autocomplete="new-password"), remove), 400 if wrong else 200)
+        return page("Account", Markup('<h1>Account</h1><p>{}, {}. {}</p><form method="post" action="/logout">{}<button class="quiet">Log out</button></form>{}{}<h2>Change password</h2><form method="post">{}<input type="hidden" name="what" value="password">{}{}<button>Change password</button></form>{}<p><a href="/app">Go to your stages</a></p>').format(
+            g.person["name"], ROLES[g.role], g.person["email"], token(), alerts, error(wrong), token(), now(), field("New password", "new", "password", note="At least 10 characters", minlength=10, autocomplete="new-password"), remove), 400 if wrong else 200)
 
     @app.get("/privacy")
     def privacy():
-        ai = "Engineers' short replies and the stage's history, but not photos or certificates, are sent to Anthropic's Claude to choose the next step." if os.environ.get("ANTHROPIC_API_KEY") else "Replies are read by fixed rules on our server. They are not sent to an AI company."
-        return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, Telegram chat numbers, stages, replies, site photos and certificates. Only people in your project can see them.</p><p>Messages to engineers, architects and VPs go through Telegram. {}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>We count which steps projects reach, without names, notes or photos{}. A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai, ", and send those counts to PostHog" if os.environ.get("POSTHOG_KEY") else ""))
+        ai = "The project manager's replies, call notes and the stage's history, but not photos or certificates, are sent to Anthropic's Claude to choose the next step." if os.environ.get("ANTHROPIC_API_KEY") else "Replies are read by fixed rules on our server. They are not sent to an AI company."
+        voice = f" Voice notes and call recordings are sent to {os.environ.get('SPEECH_NAME', 'Groq')} to turn them into text. SiteYes keeps the text and not the recording. Tell the other person before you record a call." if os.environ.get("SPEECH_KEY") else ""
+        return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, the project manager's phone number, Telegram chat numbers, stages, replies, notes from calls, site photos and certificates. Only people in your project can see them.</p><p>Messages to the project manager go through Telegram. {}{}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>We count which steps projects reach, without names, notes or photos{}. A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai, voice, ", and send those counts to PostHog" if os.environ.get("POSTHOG_KEY") else ""))
 
     @app.route("/admin", methods=["GET", "POST"])
     def admin():

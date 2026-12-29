@@ -1,11 +1,13 @@
-"""The steps of a stage: planned, engineer, architect, vp, crm, raised.
+"""The steps of a stage: planned, manager (waiting for the project manager), crm (ready for demand), raised.
+The project manager is the only contact on site. How he gets the photos and certificate is up to him.
 Every change goes through act(), which checks who is asking and which step the stage is on."""
 import secrets
 from datetime import date
 from . import db, events
 
 PHOTOS_NEEDED = 4
-DAYS = {"engineer": 2, "architect": 1, "vp": 1, "crm": 1}   # time each person gets
+DAYS = {"manager": 1, "crm": 1}                             # time each person gets
+QUIET_HOURS = 24                                            # no reply for this long: tell the CRM team to call
 ASK_BEFORE = 3                                              # days before the planned date
 WAITING = tuple(DAYS)
 
@@ -15,15 +17,14 @@ class Refused(Exception):
 # action: (who may do it, steps it is allowed on)
 RULES = {
     "ask":       (("crm", "siteyes"), ("planned", "draft", "blocked")),
+    "early":     (("siteyes",), ("planned", "draft", "blocked")),
     "remind_me": (("siteyes",), ("planned",)),
     "plan":      (("crm",), ("planned", "draft")),
     "lock":      (("crm",), ("planned", "draft")),
-    "finish":    (("engineer", "siteyes"), ("engineer",)),
-    "delay":     (("engineer", "siteyes"), ("engineer",)),
-    "block":     (("engineer", "siteyes"), ("engineer",)),
-    "certify":   (("architect",), ("architect",)),
-    "approve":   (("vp",), ("vp",)),
-    "send_back": (("architect", "vp"), ("architect", "vp")),
+    "finish":    (("siteyes",), ("manager",)),
+    "delay":     (("siteyes",), ("planned", "draft", "manager", "blocked")),
+    "block":     (("siteyes",), ("planned", "draft", "manager", "blocked")),
+    "send_back": (("crm",), ("crm",)),
     "raise":     (("crm",), ("crm",)),
     "unraise":   (("crm",), ("raised",)),
 }
@@ -33,8 +34,8 @@ def new_workspace(name, sample=False):
     events.track(ws, "workspace_created")
     return ws
 
-def add_person(ws, name, role, tower=""):
-    _, pid = db.run("INSERT INTO people(ws,name,role,tower,code) VALUES(?,?,?,?,?)", ws, name.strip(), role, tower.strip(), secrets.token_urlsafe(12))
+def add_person(ws, name, role, tower="", phone=""):
+    _, pid = db.run("INSERT INTO people(ws,name,role,tower,phone,code) VALUES(?,?,?,?,?,?)", ws, name.strip(), role, tower.strip(), phone.strip(), secrets.token_urlsafe(12))
     return pid
 
 def add_stage(ws, tower, name, plan, amount=0, flats=0, locked=False):
@@ -64,13 +65,16 @@ def delete_workspace(ws):
     """Everything in it, files included."""
     files = [x["name"] for x in db.rows("SELECT p.name FROM photos p JOIN stages s ON s.id=p.stage_id WHERE s.ws=? AND p.name IS NOT NULL", ws)]
     files += [x["cert_file"].split(":")[2] for x in db.rows("SELECT cert_file FROM stages WHERE ws=? AND cert_file LIKE '%:%:%'", ws)]
-    for t in ("messages", "history", "stages", "people"): db.run(f"DELETE FROM {t} WHERE ws=?", ws)
+    for t in ("messages", "history", "calls", "stages", "people"): db.run(f"DELETE FROM {t} WHERE ws=?", ws)
     db.run("DELETE FROM workspaces WHERE id=?", ws)
     for name in files: (db.folder() / "photos" / name).unlink(missing_ok=True)
 
 def drop_old_samples(days=14):
     """Sample projects are thrown away after two weeks."""
     for w in db.rows("SELECT id FROM workspaces WHERE sample=1 AND created_at<?", db.day(-days)): delete_workspace(w["id"])
+
+def drop_file(cert):
+    if cert and cert.count(":") == 2: (db.folder() / "photos" / cert.split(":")[2]).unlink(missing_ok=True)
 
 def photos(s): return db.rows("SELECT * FROM photos WHERE stage_id=? AND round=? ORDER BY id", s["id"], s["round"])
 
@@ -90,19 +94,15 @@ def act(ws, sid, role, action, who=None, **data):
         raise Refused("SiteYes cannot do that.")
     roles, steps = RULES[action]
     if role not in roles:
-        raise Refused("Only the " + " or ".join({"crm": "CRM team", "vp": "VP"}.get(r, r) for r in roles if r != "siteyes") + " can do that.")
+        raise Refused("Only the " + " or ".join("CRM team" for r in roles if r != "siteyes") + " can do that." if "crm" in roles else "Only the project manager's reply can do that.")
     s = stage(ws, sid)
     if s["status"] not in steps:
         raise Refused("This stage has already moved on.")
-    if action in ("certify", "approve") and role != s["status"]:
-        raise Refused("It is not your turn on this stage.")
-    if action == "send_back" and role != s["status"]:
-        raise Refused("It is not your turn on this stage.")
     new, detail = {}, ""
 
-    if action == "ask":
-        new = {"status": "engineer", "due": db.day(DAYS["engineer"]), "blocked": None, "question": None, "note": None}
-        detail = f"Reply by {db.nice(new['due'])}"
+    if action in ("ask", "early"):
+        new = {"status": "manager", "due": db.day(DAYS["manager"]), "blocked": None, "question": None, "note": None, "quiet_since": db.stamp()}
+        detail = f"Reply by {db.nice(new['due'])}" if action == "ask" else "The project manager wrote first"
     elif action == "remind_me":
         new = {"status": "draft"}
     elif action == "plan":
@@ -119,36 +119,28 @@ def act(ws, sid, role, action, who=None, **data):
             raise Refused("The finish date cannot be in the future.")
         if len(photos(s)) < PHOTOS_NEEDED:
             raise Refused(f"{PHOTOS_NEEDED} photos are needed.")
-        new = {"status": "architect", "due": db.day(DAYS["architect"]), "finished": finished.isoformat(), "sent_back": None, "question": None}
+        if not s["cert_file"]:
+            raise Refused("The architect's certificate is needed.")
+        new = {"status": "crm", "due": db.day(DAYS["crm"]), "finished": finished.isoformat(), "sent_back": None, "question": None, "quiet_since": None}
         detail = f"Finished {db.nice(new['finished'])}"
     elif action == "delay":
         plan = past(data.get("plan"), "new date")
         if not db.today() <= plan <= date.fromisoformat(db.day(400)):
             raise Refused("The new date must be from today onwards.")
-        # the engineer named this day, so ask on it and not before
-        new = {"status": "planned", "plan": plan.isoformat(), "ask_on": plan.isoformat(), "locked": 1, "due": None, "question": None, "note": None, "round": s["round"] + 1}
+        # he named this day, so ask on it and not before
+        new = {"status": "planned", "plan": plan.isoformat(), "ask_on": plan.isoformat(), "locked": 1, "due": None, "question": None, "note": None, "blocked": None, "quiet_since": None, "cert_file": None, "cert_no": None, "round": s["round"] + 1}
         detail = f"New date {db.nice(new['plan'])}"
     elif action == "block":
         why = (data.get("why") or "").strip()[:200]
         if not why:
             raise Refused("Say what is stopping the work.")
-        new = {"status": "blocked", "blocked": why, "due": None, "question": None}
+        new = {"status": "blocked", "blocked": why, "due": None, "question": None, "quiet_since": None}
         detail = why
-    elif action == "certify":
-        number = (data.get("number") or "").strip()[:60]
-        if not number:
-            raise Refused("The certificate number is needed.")
-        if not data.get("file"):
-            raise Refused("The signed certificate is needed.")
-        new = {"status": "vp", "due": db.day(DAYS["vp"]), "cert_no": number, "cert_file": data["file"]}
-        detail = number
-    elif action == "approve":
-        new = {"status": "crm", "due": db.day(DAYS["crm"]), "approved_at": db.stamp()}
     elif action == "send_back":
         why = (data.get("why") or "").strip()[:200]
         if not why:
             raise Refused("Give a reason.")
-        new = {"status": "engineer", "due": db.day(DAYS["engineer"]), "sent_back": why, "finished": None, "cert_no": None,
+        new = {"status": "manager", "due": db.day(DAYS["manager"]), "quiet_since": db.stamp(), "sent_back": why, "finished": None, "cert_no": None,
                "cert_file": None, "note": None, "round": s["round"] + 1}
         detail = why
     elif action == "raise":
@@ -162,6 +154,7 @@ def act(ws, sid, role, action, who=None, **data):
                         *new.values(), sid, ws, s["status"], s["round"])
     if not changed:
         raise Refused("This stage has already moved on.")
-    log(ws, sid, who or {"siteyes": "SiteYes", "crm": "CRM team", "vp": "VP"}.get(role, role.title()), action, detail)
+    if new.get("cert_file", 1) is None: drop_file(s["cert_file"])
+    log(ws, sid, who or {"siteyes": "SiteYes"}.get(role, "CRM team"), action, detail)
     for name in events.AFTER.get(action, ()): events.track(ws, name)
     return stage(ws, sid)

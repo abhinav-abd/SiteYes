@@ -1,4 +1,4 @@
-"""Fixed rules that read a short engineer reply in English, Hindi or Marathi (Latin or Devanagari letters).
+"""Fixed rules that read a short reply from site in English, Hindi or Marathi (Latin or Devanagari letters).
 They never guess: when a reply is unclear they ask."""
 import re
 from datetime import date, timedelta
@@ -12,11 +12,13 @@ NUM = {"ek": 1, "one": 1, "do": 2, "don": 2, "two": 2, "teen": 3, "tin": 3, "thr
        "six": 6, "chhe": 6, "saat": 7, "saath": 7, "seven": 7, "dus": 10, "das": 10, "ten": 10}
 DEVA = {"हो गया": " ho gaya ", "झाले": " zale ", "झालं": " zale ", "पूरा": " pura ", "नहीं": " nahi ", "नाही": " nahi ", "कल": " kal ", "उद्या": " udya ",
         "काल": " kaal ", "आज": " aaj ", "परसों": " parso ", "परवा": " parwa ", "होगा": " hoga ", "होईल": " hoil ", "जाएगा": " jayega ", "जायेगा": " jayega ",
-        "दिन": " din ", "दिवस": " divas ", "बंद": " band ", "सीमेंट": " cement ", "स्टील": " steel ", "रुका": " ruka ", "बाकी": " baki "}
+        "दिन": " din ", "दिवस": " divas ", "बंद": " band ", "सीमेंट": " cement ", "स्टील": " steel ", "ड्रॉइंग": " drawing ", "मटेरियल": " material ", "लेबर": " labour ", "देरी": " delay ", "डिले": " delay ", "हफ्ते": " hafte ", "हफ्ता": " hafta ", "एक ": " ek ", "रुका": " ruka ", "बाकी": " baki "}
 
 NOT = r"\b(not|nahi|nahin|nai|nahiye|n't|isn'?t|baki|baaki|pending|incomplete|adhura|half|remaining|abhi tak)\b"
-BLOCK = r"\b(block(ed)?|stuck|stopped|ruka|ruk gaya|band|shortage|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike)\b"
-DONE = r"\b(done|finished|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho chuka|zal[ea]|jhal[ea]|zhal[ea]|pura|poora|cast hua|casted|over|khatam|ready)\b"
+BLOCK = r"\b(block(ed)?|stuck|stopped|ruka|ruk gaya|band|shortage|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike|(drawings?|material|labou?r|steel|cement|approval) (ka |ki |ke )?(problem|issue|late|pending|not|nahi|nahin|delay(ed)?|baki)|(problem|issue) (hai|with|of))\b"
+LENGTH = r"\b(\d+|ek|do|don|teen|tin|char|one|two|three|four) ?(day|din|divas|week|haft)"
+LATE = r"\b(delay(ed)?|late|postponed?|extend(ed)?|shift(ed)?|deri|ushir)\b"
+DONE = r"\b(done|finished|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho chuka|zal[ea]|jhal[ea]|zhal[ea]|pura|poora|cast hua|cast (yesterday|today|on)|casted|over|khatam|ready)\b"
 FUTURE = r"\b(will|hoga|hogi|ho ?jaye?ga|hojayega|jayega|jaega|hoil|hou jail|karenge|tak|by|expected|lagega|lagenge|more|next|udya|tomorrow|in \d+)\b"
 
 def clean(text):
@@ -72,7 +74,16 @@ def read(text, hint=None):
     t = clean(text)
     if not t: return None, None
     if hint == "why": return "blocked", None
-    if re.search(BLOCK, t): return "blocked", None
+    # a delay with a date is a new date, even when a reason comes with it. "Late, but cast yesterday" is finished
+    late, done_late = re.search(LATE, t), False
+    if late and re.search(DONE, t) and not re.search(NOT, t) and not re.search(FUTURE, t) and not re.search(LENGTH, t):
+        if not re.search(r"\b(cast(ed)?|done|finished|completed|pura|poora|zal[ea])\b", t): return None, None
+        done_late = True
+    elif late and (when := find_date(t, True)): return "later", when
+    if re.search(BLOCK, t):
+        when = find_date(t, True) if re.search(FUTURE, t) else None
+        return ("later", when) if when else ("blocked", None)
+    if late and not done_late: return "later", None
     unfinished = re.search(NOT, t)
     if hint == "when" or unfinished or (re.search(FUTURE, t) and not re.search(r"\b(ho ?gaya|hogaya|cast hua|done|finished|completed|zal[ea])\b", t)):
         when = find_date(t, True)
@@ -81,17 +92,25 @@ def read(text, hint=None):
     if when := find_date(t, False): return "finished" if when <= db.today() else "later", when
     return None, None
 
-def decide(photos, text, hint=None):
+def number(text):
+    """A certificate number like AC-042, if there is one."""
+    m = re.search(r"\b(?!(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-/])[a-z]{1,8}[-/]\d[\w/-]*", text or "", re.I)
+    return m[0][:60] if m else None
+
+def missing(photos, cert):
+    left = PHOTOS_NEEDED - photos
+    need = ([f"{left} more photo{'s' if left > 1 else ''}" if photos else f"{PHOTOS_NEEDED} photos"] if left > 0 else []) + ([] if cert else ["the architect's certificate (a PDF, or a photo with the word certificate as its caption)"])
+    return " and ".join(need)
+
+def decide(photos, cert, text, hint=None):
     """One action, in the same shape the agent uses."""
     kind, when = read(text, hint)
-    left = PHOTOS_NEEDED - photos
-    if kind == "blocked": return {"action": "alert_manager", "why": text.strip()[:200], "reason": "The engineer says the work is blocked."}
+    if kind == "blocked": return {"action": "blocked", "why": text.strip()[:200], "reason": "The project manager says the work is blocked."}
     if kind == "later":
-        if when: return {"action": "move_date", "date": when.isoformat(), "reason": f"The engineer gave a new date, {db.nice(when.isoformat())}."}
+        if when: return {"action": "move_date", "date": when.isoformat(), "reason": f"The project manager gave a new date, {db.nice(when.isoformat())}."}
         return {"action": "ask", "question": "When will it be finished? Type a date, like 2 Jan.", "reason": "The work is not finished and no new date was given."}
-    if left > 0 and (photos or kind == "finished"):
-        return {"action": "ask", "question": f"I have {photos} of {PHOTOS_NEEDED} photos. Please send {left} more." if photos else f"Please send {PHOTOS_NEEDED} photos of the finished work.",
-                "reason": f"{left} photo{'s' if left > 1 else ''} missing."}
-    if kind == "finished" and when: return {"action": "pass_on", "date": when.isoformat(), "reason": f"{PHOTOS_NEEDED} photos and a finish date were given."}
-    if left <= 0: return {"action": "ask", "question": "Got the photos. On which date did the work finish?", "reason": "The finish date is missing."}
-    return {"action": "ask", "question": f"Is it finished? If yes, send {PHOTOS_NEEDED} photos and the date. If not, tell me when it will be.", "reason": "The reply was not clear."}
+    need = missing(photos, cert)
+    if need and (photos or cert or kind == "finished"): return {"action": "ask", "question": f"Thank you. I still need {need}.", "reason": f"Missing: {need}."}
+    if not need and kind == "finished" and when: return {"action": "ready", "date": when.isoformat(), "reason": "Photos, certificate and finish date are in."}
+    if not need: return {"action": "ask", "question": "Got the photos and the certificate. On which date did the work finish?", "reason": "The finish date is missing."}
+    return {"action": "ask", "question": f"Is it finished? If yes, send {need}, and the date it finished. If not, tell me the new date.", "reason": "The reply was not clear."}

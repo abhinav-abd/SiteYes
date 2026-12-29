@@ -1,5 +1,6 @@
+import io
 import pytest
-from siteyes import db, flow, talk
+from siteyes import agent, calls, db, flow, talk
 from siteyes.web import create_app
 
 @pytest.fixture
@@ -24,27 +25,53 @@ def test_pages_open(app):
     assert "default-src 'self'" in c.get("/").headers["Content-Security-Policy"]
 
 def test_visitor_takes_a_sample_stage_to_ready_for_demand(v):
-    nine = v.item(v.first, "9th floor")["id"]
-    v.ok("act", stage=nine, action="ask", **{"as": "crm"})
-    d = v.ok("reply", stage=nine, text="ho gaya, kal cast hua", photos=4, **{"as": "engineer"})
-    assert v.item(d, "9th")["st"] == "architect" and "Noted" in d["chats"]["engineer"][-1]["text"]
-    d = v.ok("reply", stage=nine, text="AC-050", cert=True, **{"as": "architect"})
-    d = v.ok("tap", stage=nine, what="yes", **{"as": "vp"})
-    assert v.item(d, "9th")["st"] == "crm"
-    d = v.ok("act", stage=nine, action="raise", **{"as": "crm"}); assert v.item(d, "9th")["st"] == "raised"
-    d = v.ok("act", stage=nine, action="unraise", **{"as": "crm"}); assert v.item(d, "9th")["st"] == "crm"
+    nine, pm, crm = v.item(v.first, "9th floor")["id"], {"as": "manager"}, {"as": "crm"}
+    v.ok("act", stage=nine, action="ask", **crm)
+    d = v.ok("reply", stage=nine, text="ho gaya, kal cast hua", photos=4, **pm)
+    assert v.item(d, "9th")["st"] == "manager" and "certificate" in d["chats"]["manager"][-1]["text"]
+    d = v.ok("reply", stage=nine, text="certificate AC-050", cert=True, **pm)
+    assert v.item(d, "9th")["st"] == "crm" and v.item(d, "9th")["cert"] == "AC-050"
+    d = v.ok("act", stage=nine, action="raise", **crm); assert v.item(d, "9th")["st"] == "raised"
+    d = v.ok("act", stage=nine, action="unraise", **crm); assert v.item(d, "9th")["st"] == "crm"
+    d = v.ok("act", stage=nine, action="send_back", why="Photos not clear", **crm)
+    assert v.item(d, "9th")["st"] == "manager" and "Photos not clear" in d["chats"]["manager"][-1]["text"]
+
+def test_a_call_is_logged_on_the_website(v, monkeypatch):
+    four = v.item(v.first, "4th floor"); assert four["alert"] and four["pm"] == "Dev"
+    assert v.post("call", stage=four["id"], text="x", **{"as": "sales"}).status_code == 409 and v.post("call", stage=four["id"], text=" ").status_code == 409
+    got = v.item(v.ok("call", stage=four["id"], text="material late, 3 more days"), "4th")
+    assert got["st"] == "planned" and got["plan"] == db.day(3) and got["calls"][0]["summary"] and not got["alert"]
+    send = lambda name: v.c.post("/api/call", data={"stage": four["id"], "file": (io.BytesIO(b"sound"), name)}, headers={"X-SiteYes": "1"})
+    assert "type what was said" in send("a.m4a").json["error"]
+    monkeypatch.setenv("SPEECH_KEY", "k"); sent = []
+    class Reply:
+        def raise_for_status(self): pass
+        def json(self): return {"text": "kaam band hai, steel nahi aaya"}
+    monkeypatch.setattr(calls.requests, "post", lambda url, **k: sent.append((url, k)) or Reply())
+    assert send("a.exe").status_code == 409 and not sent
+    got = v.item(send("a.m4a").json, "4th")
+    assert got["st"] == "blocked" and got["calls"][0]["voice"] and sent[0][0].endswith("/audio/transcriptions")
+    assert not list((db.folder() / "photos").iterdir()), "the recording is not kept"
+    def down(*a, **k): raise calls.requests.ConnectionError()
+    monkeypatch.setattr(calls.requests, "post", down); assert "could not turn" in send("a.m4a").json["error"]
+
+def test_ai_summary_is_used_checked_and_falls_back(v, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake"); sid = v.item(v.first, "4th floor")["id"]; seen = []
+    def say(answer): monkeypatch.setattr(agent, "call", lambda m, system=None, tool=None: seen.append((system, tool)) or answer)
+    say({"summary": "Drawings are late. New date given.", "action": "move_date", "date": db.day(6)})
+    got = v.item(v.ok("call", stage=sid, text="long talk"), "4th"); assert got["plan"] == db.day(6) and got["calls"][0]["summary"].startswith("Drawings are late")
+    assert seen[0][1]["name"] == "log_call"
+    for bad in ({"summary": "ok", "action": "raise"}, {"summary": "ok", "action": "move_date", "date": "2001-01-01"}, {"action": "none"}):
+        say(bad); got = v.item(v.ok("call", stage=sid, text="nothing new"), "4th"); assert got["st"] == "planned" and got["calls"][0]["summary"] == "nothing new"
 
 def test_roles_are_checked_in_the_sample_too(v):
-    b = v.item(v.first, "4th floor")["id"]
-    v.ok("tap", stage=b, what="yes", **{"as": "architect"})
-    assert v.item(v.ok("tap", stage=b, what="yes", **{"as": "engineer"}), "4th")["st"] == "vp"
-    assert v.post("act", stage=b, action="approve", **{"as": "crm"}).status_code == 409
-    assert v.post("act", stage=b, action="raise", **{"as": "sales"}).status_code == 409
+    b = v.item(v.first, "7th floor")["id"]
+    for action, who in (("finish", "crm"), ("raise", "sales"), ("raise", "manager")): assert v.post("act", stage=b, action=action, **{"as": who}).status_code == 409
 
 def test_visitors_are_kept_apart(app, v):
     other = Visitor(app); other.ok("sample")
     mine = v.first["items"][0]["id"]
-    for path, body in (("act", {"action": "raise"}), ("called", {"called": True}), ("reply", {"text": "x", "as": "engineer"}), ("tap", {"what": "yes", "as": "vp"})):
+    for path, body in (("act", {"action": "raise"}), ("call", {"text": "x"}), ("reply", {"text": "x", "as": "manager"}), ("tap", {"what": "when", "as": "manager"})):
         assert other.post(path, stage=mine, **body).status_code == 409
     assert mine not in [i["id"] for i in other.c.get("/api/state").json["items"]]
     assert app.test_client().get("/api/state").status_code == 401

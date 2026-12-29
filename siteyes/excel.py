@@ -98,7 +98,7 @@ def add(ws, rows, top, at):
     return {"added": len(ids), "moved": len(back), "skipped": skipped}
 
 def undo(ws):
-    """Takes back the last upload, except stages that have since been sent to an engineer."""
+    """Takes back the last upload, except stages that have since been sent to the project manager."""
     kept, saved = 0, db.row("SELECT undo FROM workspaces WHERE id=?", ws)["undo"]
     if not saved: raise Refused("There is nothing to undo.")
     saved = json.loads(saved)

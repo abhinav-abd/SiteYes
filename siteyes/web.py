@@ -2,11 +2,12 @@
 import os, re, secrets, sqlite3, time
 from collections import defaultdict, deque
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
-from . import backup, db, door, events, excel, flow, talk
+from . import backup, calls, db, door, events, excel, flow, talk
 from .flow import Refused
 
 SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
-CHAT_ROLES = ("engineer", "architect", "vp")
+CHAT_ROLES = ("manager",)
+FORMS = {"/api/upload": 5_000_000, "/api/call": 20_000_000}      # the only addresses that take a file, and how big
 hits = defaultdict(deque)
 
 def too_many(what, limit, seconds):
@@ -33,32 +34,34 @@ def floor_of(name):
 
 def new_sample():
     ws = flow.new_workspace("Sample project", sample=True)
-    for name, role in (("You", "crm"), ("Ravi", "engineer"), ("Meera", "architect"), ("Mr Shah", "vp"), ("Dev", "manager"), ("Sunny", "sales")): flow.add_person(ws, name, role)
+    for name, role in (("You", "crm"), ("Dev", "manager"), ("Sunny", "sales")): flow.add_person(ws, name, role)
     def seed(tower, name, plan, amount, flats, photos=False, **more):
         sid = flow.add_stage(ws, tower, name, plan, amount, flats)
         if more: db.run(f"UPDATE stages SET {','.join(k + '=?' for k in more)} WHERE id=?", *more.values(), sid)
         if photos:
             for n in range(4): db.run("INSERT INTO photos(stage_id,round,file_id) VALUES(?,1,'sample')", sid)
         return sid
-    d, at = db.day, db.stamp()
-    seed("B", "7th floor slab", d(-1), 1.9, 18, True, status="crm", due=d(1), finished=d(-1), cert_no="AC-042", cert_file="sample", approved_at=at)
+    d = db.day
+    seed("B", "7th floor slab", d(-1), 1.9, 18, True, status="crm", due=d(1), finished=d(-1), cert_no="AC-042", cert_file="sample")
     seed("A", "9th floor slab", d(2), 2.1, 20)
-    seed("A", "4th floor brickwork", d(-5), 1.2, 16, True, status="vp", due=d(-1), finished=d(-6), cert_no="AC-041", cert_file="sample")
+    seed("E", "4th floor slab", d(-1), 1.2, 16, status="manager", due=d(-1), quiet_since=d(-1) + " 09:00", alerted=db.stamp())
     seed("B", "8th floor slab", d(22), 1.9, 18, locked=1)
-    seed("C", "1st floor slab", d(-13), .8, 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", approved_at=d(-11), raised_at=d(-9))
+    seed("C", "1st floor slab", d(-13), .8, 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", raised_at=d(-9))
     db.run("DELETE FROM history WHERE ws=?", ws)
-    s = db.row("SELECT * FROM stages WHERE ws=? AND status='vp'", ws)
+    s = db.row("SELECT * FROM stages WHERE ws=? AND status='manager'", ws)
     talk.announce(s)
+    db.run("INSERT INTO history(ws,stage_id,at,who,action,detail) VALUES(?,?,?,'SiteYes','no reply','No reply from Dev for 1 day')", ws, s["id"], db.stamp())
     return db.row("SELECT * FROM workspaces WHERE id=?", ws)
 
 def state(**more):
     events.seen(g.ws)
     w, items = g.ws, []
     for s in db.rows("SELECT * FROM stages WHERE ws=? ORDER BY id", w["id"]):
-        n, pics = floor_of(s["name"]), flow.photos(s)
+        n, pics, p = floor_of(s["name"]), flow.photos(s), talk.contact(s)
         items.append({"id": s["id"], "t": s["tower"], "n": n or 1, "nf": not n, "m": flow.title(s), "amt": s["amount"], "flats": s["flats"], "plan": s["plan"], "askon": s["ask_on"], "lock": bool(s["locked"]),
-                      "st": s["status"], "due": s["due"], "fin": s["finished"], "cert": s["cert_no"], "ok": s["approved_at"], "raised": s["raised_at"], "why": s["blocked"], "back": s["sent_back"],
-                      "q": s["question"], "called": bool(s["called"]), "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
+                      "st": s["status"], "due": s["due"], "fin": s["finished"], "cert": s["cert_no"], "raised": s["raised_at"], "why": s["blocked"], "back": s["sent_back"],
+                      "q": s["question"], "hascert": bool(s["cert_file"]), "alert": bool(s["alerted"]) and s["status"] == "manager", "since": s["quiet_since"], "pm": p and p["name"], "phone": p and p["phone"],
+                      "calls": db.rows("SELECT at,who,words,summary,voice FROM calls WHERE stage_id=? ORDER BY id DESC LIMIT 10", s["id"]), "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
                       "certurl": f"/cert/{s['id']}" if s["cert_file"] and s["cert_file"] != "sample" else None,
                       "log": db.rows("SELECT at,who,action,detail FROM history WHERE stage_id=? ORDER BY id DESC LIMIT 30", s["id"])[::-1]})
     chats = {}
@@ -67,7 +70,7 @@ def state(**more):
             if p["role"] in CHAT_ROLES:
                 chats[p["role"]] = db.rows("SELECT mine,text,photos,stage_id stage FROM messages WHERE person_id=? ORDER BY id DESC LIMIT 40", p["id"])[::-1]
                 chats[p["role"] + "_step"] = p["step"]
-    return jsonify(**more, today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "pics": SAMPLE_PICS if w["sample"] else [],
+    return jsonify(**more, today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "hear": calls.can_hear(), "pics": SAMPLE_PICS if w["sample"] else [],
                        "missing": [] if w["sample"] else [r for r in CHAT_ROLES if not db.row("SELECT 1 FROM people WHERE ws=? AND role=? AND chat_id IS NOT NULL", w["id"], r)]})
 
 def create_app():
@@ -94,14 +97,15 @@ def create_app():
 
     @app.before_request
     def guard():
-        if request.path.startswith("/api/") and request.method == "POST" and (request.headers.get("X-SiteYes") != "1" or not request.is_json and request.path != "/api/upload"):
+        if request.path.startswith("/api/") and request.method == "POST" and (request.headers.get("X-SiteYes") != "1" or not request.is_json and request.path not in FORMS):
             abort(403)      # another site cannot send this header
         if request.path.startswith(("/api/", "/photo/", "/cert/")) and request.path != "/api/sample" and not enter():
             return jsonify(error="Please log in again." if session.get("uid") else "Please start again.", login=bool(session.get("uid"))), 401
         if request.path.startswith("/api/") and request.method == "POST" and request.path != "/api/sample":
             if too_many("post", 600, 60): return jsonify(error="Too many taps. Please wait a minute."), 429
-            if request.path == "/api/upload": request.max_content_length = 5_000_000
-            body = request.form.to_dict() if request.path == "/api/upload" else request.get_json(silent=True)
+            form = request.path in FORMS and not request.is_json
+            if form: request.max_content_length = FORMS[request.path]
+            body = request.form.to_dict() if form else request.get_json(silent=True)
             if not isinstance(body, dict): abort(400)
             g.body = body
             if g.ws["sample"] and body.get("as") in ("crm", "sales", *CHAT_ROLES): g.role = body["as"]     # only a sample lets you switch
@@ -145,15 +149,19 @@ def create_app():
     def act():
         if g.role != "crm": raise Refused("Only the CRM team can do that.")
         what = g.body.get("action")
-        if what not in ("ask", "plan", "lock", "raise", "unraise"): raise Refused("SiteYes cannot do that.")
-        s = flow.act(g.ws["id"], sid(), "crm", what, who=g.name if not g.ws["sample"] else "CRM team", plan=g.body.get("plan"), locked=g.body.get("locked"))
-        if what == "ask": talk.announce(s)
+        if what not in ("ask", "plan", "lock", "send_back", "raise", "unraise"): raise Refused("SiteYes cannot do that.")
+        s = flow.act(g.ws["id"], sid(), "crm", what, who=g.name if not g.ws["sample"] else "CRM team", plan=g.body.get("plan"), locked=g.body.get("locked"), why=str(g.body.get("why") or ""))
+        if what in ("ask", "send_back"): talk.announce(s)
         return state()
 
-    @app.post("/api/called")
-    def called():
-        s = flow.stage(g.ws["id"], sid())
-        db.run("UPDATE stages SET called=? WHERE id=?", int(bool(g.body.get("called"))), s["id"])
+    @app.post("/api/call")
+    def call():
+        """What was said on a call: typed, or a recording that is turned into text and not kept."""
+        if g.role != "crm": raise Refused("Only the CRM team can do that.")
+        s, f = flow.stage(g.ws["id"], sid()), request.files.get("file")
+        if f and too_many("voice", 10, 3600): raise Refused("Too many recordings this hour. Please type what was said.")
+        words = calls.transcribe(f.read(), f.filename or "") if f else str(g.body.get("text") or "")
+        calls.log(s, "CRM team" if g.ws["sample"] else g.name, words, bool(f))
         return state()
 
     @app.post("/api/stage")
@@ -185,7 +193,7 @@ def create_app():
         return state(kept=excel.undo(g.ws["id"]))
 
     @app.errorhandler(413)
-    def too_big(e): return jsonify(error="This file is over 5 MB. Keep only the plan sheet and try again."), 413
+    def too_big(e): return jsonify(error="This recording is over 20 MB. Send the important part, or type it." if request.path == "/api/call" else "This file is over 5 MB. Keep only the plan sheet and try again."), 413
 
     # The sample chat stands in for Telegram. Real people answer in Telegram only.
     def chatting():
@@ -203,7 +211,7 @@ def create_app():
         p, s = chatting()
         text, n = str(g.body.get("text") or "").strip()[:500], 4 if g.body.get("photos") else 0
         talk.reply(p, s, text, [("sample", None)] * n, "sample" if g.body.get("cert") else None)
-        if p["role"] == "engineer": talk.settle(p, s["id"], text)
+        talk.settle(p, s["id"], text)
         return state()
 
     @app.get("/photo/<int:pid>")

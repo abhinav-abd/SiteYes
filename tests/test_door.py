@@ -57,9 +57,10 @@ def test_forms_from_other_sites_are_refused(app, asha):
 
 def test_invites_and_roles(app, asha):
     asha.form("/people", what="add", name="Sunny", role="sales")
-    asha.form("/people", what="add", name="Ravi", role="engineer", tower="Tower B")
+    asha.form("/people", what="add", name="Ravi", role="manager", tower="Tower B", phone="98200 11111<b>")
     page = asha.c.get("/people").text
-    assert "https://t.me/" in page and "Tower B" in page
+    assert "https://t.me/" in page and "Tower B, 98200 11111<" in page
+    assert "?start=" in asha.c.get("/account").text, "the CRM team can turn on Telegram alerts"
     link = re.search(r"/join/[\w-]+", page)[0]
     s = Browser(app); assert "Join Green Acres" in s.c.get(link).text
     s.form(link, email="sunny@example.com", password="sales sales 12")
@@ -67,7 +68,7 @@ def test_invites_and_roles(app, asha):
     assert s.c.get("/api/state").json["me"]["role"] == "sales"
     assert s.c.get("/people").status_code == 403
     sid = asha.api("stage", tower="B", name="7th floor slab", plan=db.day(1)).json["items"][0]["id"]
-    for path, body in (("act", {"stage": sid, "action": "ask", "as": "crm"}), ("stage", {"tower": "C", "name": "x", "plan": db.day(1), "as": "crm"}), ("tap", {"stage": sid, "what": "yes", "as": "vp"}), ("reply", {"stage": sid, "text": "x", "as": "engineer"})):
+    for path, body in (("act", {"stage": sid, "action": "ask", "as": "crm"}), ("call", {"stage": sid, "text": "x", "as": "crm"}), ("stage", {"tower": "C", "name": "x", "plan": db.day(1), "as": "crm"}), ("tap", {"stage": sid, "what": "when", "as": "manager"}), ("reply", {"stage": sid, "text": "x", "as": "manager"})):
         assert s.api(path, **body).status_code == 409
     who = db.row("SELECT id FROM people WHERE name='Sunny'")["id"]
     asha.form("/people", what="link", id=who); assert s.c.get("/api/state").status_code == 401, "a new link logs the old one out"
@@ -85,7 +86,7 @@ def test_projects_cannot_see_each_other(app, asha):
     eve.form("/people", what="remove", id=boss); assert db.row("SELECT 1 FROM people WHERE id=?", boss)
 
 def test_names_cannot_inject_html(app, asha):
-    asha.form("/people", what="add", name="<script>x</script>", role="vp")
+    asha.form("/people", what="add", name="<script>x</script>", role="manager")
     assert "<script>x" not in asha.c.get("/people").text
 
 def test_password_change_and_delete(app, asha):
