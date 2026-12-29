@@ -1,7 +1,7 @@
 'use strict';
 const $ = (id) => document.getElementById(id), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ROLES = [['crm', 'CRM team'], ['manager', 'Project manager'], ['sales', 'Sales']], WHO = { manager: 'project manager', crm: 'CRM team' };
-let TODAY = '2026-01-01', items = [], chats = {}, me = {}, role = 'crm', open = null, undo = null, said = '', bad = '', ask = '', form = false, moved = null, timer = 0, spin = 0, fresh = false, busy = false, skips = [], drawn = null, fbOpen = null, fbSkip = false;
+let TODAY = '2026-01-01', items = [], chats = {}, me = {}, role = 'crm', open = null, undo = null, said = '', bad = '', ask = '', form = false, moved = null, timer = 0, spin = 0, fresh = false, busy = false, skips = [], drawn = null, fbOpen = null, fbSkip = false, asked = +new URLSearchParams(location.search).get('stage') || null;      // ?stage= comes from an email's link
 const add = (d, n) => { const x = new Date(d + 'T00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const fmt = (d) => d ? new Date(d.slice(0, 10) + 'T00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
 const days = (a, b) => { const n = Math.round((new Date(b.slice(0, 10)) - new Date(a.slice(0, 10))) / 864e5); return n + (n === 1 ? ' day' : ' days'); };
@@ -89,6 +89,7 @@ const draw = () => {
   const web = role === 'crm' || role === 'sales', queue = items.filter((i) => i.st === role).sort((a, b) => a.due < b.due ? -1 : 1);
   const told = !web && moved && moved.st !== role;
   if (!web && !told && queue.length && !queue.some((i) => i.id === open)) open = queue[0].id;
+  if (!cur() && asked) open = items.find((i) => i.id === asked)?.id ?? null; asked = null;
   if (!cur()) open = (urgent() || items[0])?.id ?? null;
   const i = cur(), n = items.filter(mine).length, sum = items.filter(mine).reduce((a, x) => a + x.amt, 0), typing = $('msg')?.value, notes = $('cw')?.value, was = drawn, logOpen = $('log')?.open;
   $('app').className = 'app ' + (busy ? 'busy ' : '') + (i && i.st === 'raised' && web ? 'done' : (web ? i && mine(i) : queue.length) ? 'need' : '');

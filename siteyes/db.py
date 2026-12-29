@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, st
 CREATE TABLE IF NOT EXISTS delays(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, stage_id INTEGER NOT NULL REFERENCES stages(id) ON DELETE CASCADE,
   at TEXT NOT NULL, old TEXT NOT NULL, new TEXT, kind TEXT, words TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY, ws INTEGER, sample INTEGER NOT NULL, at TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, ws INTEGER NOT NULL, stage_id INTEGER, delay_id INTEGER, address TEXT NOT NULL, subject TEXT NOT NULL, data TEXT NOT NULL,
+  ref TEXT NOT NULL, at TEXT NOT NULL, due INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent_at TEXT, dead INTEGER NOT NULL DEFAULT 0, error TEXT);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT NOT NULL, name TEXT NOT NULL, sample INTEGER NOT NULL, props TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS e1 ON events(name, sample);
 CREATE INDEX IF NOT EXISTS h1 ON history(stage_id); CREATE INDEX IF NOT EXISTS m1 ON messages(person_id);
@@ -55,7 +57,7 @@ def init():
     with connect() as con:
         con.execute("PRAGMA journal_mode=WAL")
         con.executescript(SCHEMA)
-        for table, column in (("stages", "quiet_since"), ("stages", "done_on"), ("stages", "ask_key"), ("people", "phone"), ("people", "tgcode"), ("calls", "undo")):
+        for table, column in (("stages", "quiet_since"), ("stages", "done_on"), ("stages", "ask_key"), ("people", "phone"), ("people", "tgcode"), ("calls", "undo"), ("workspaces", "crm_email"), ("workspaces", "mail_new"), ("workspaces", "mail_code")):
             if column not in [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]: con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
         # from the version where the engineer, architect and VP each had a step
         con.execute("UPDATE stages SET status='manager', quiet_since=? WHERE status IN ('engineer','architect','vp')", (stamp(),))

@@ -2,7 +2,7 @@
 import os, re, secrets, sqlite3, time
 from collections import defaultdict, deque
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
-from . import backup, calls, db, door, events, excel, flow, talk
+from . import backup, calls, db, door, events, excel, flow, mail, talk
 from .flow import Refused
 
 SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
@@ -162,6 +162,7 @@ def create_app():
         what = g.body.get("action")
         if what not in ("ask", "plan", "lock", "send_back", "raise", "unraise"): raise Refused("SiteYes cannot do that.")
         s = flow.act(g.ws["id"], sid(), "crm", what, who=g.name if not g.ws["sample"] else "CRM team", plan=g.body.get("plan"), locked=g.body.get("locked"), why=str(g.body.get("why") or ""))
+        if what == "send_back": mail.queue(s, "CORRECTED", note=f"No longer ready. Proof sent back: {s['sent_back']}")
         if what in ("ask", "send_back"): talk.announce(s)
         return state()
 
