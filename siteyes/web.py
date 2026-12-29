@@ -1,0 +1,191 @@
+"""The website, the app page and its API. Every API call works inside one workspace, taken from the signed cookie."""
+import os, re, secrets, sqlite3, time
+from collections import defaultdict, deque
+from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
+from . import db, flow, talk
+from .flow import Refused
+
+SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
+CHAT_ROLES = ("engineer", "architect", "vp")
+hits = defaultdict(deque)
+
+def too_many(what, limit, seconds):
+    """Simple limit for each visitor address."""
+    key, now = (what, request.remote_addr), time.time()
+    q = hits[key]
+    while q and q[0] < now - seconds: q.popleft()
+    if len(q) >= limit: return True
+    q.append(now)
+    if len(hits) > 5000: hits.clear()
+    return False
+
+def secret():
+    if os.environ.get("SECRET_KEY"): return os.environ["SECRET_KEY"]
+    path = db.folder() / "secret"
+    if not path.exists():
+        path.write_text(secrets.token_hex(32))
+        path.chmod(0o600)
+    return path.read_text()
+
+def floor_of(name):
+    m = re.search(r"(\d+)\s*(?:st|nd|rd|th)?\s*(?:floor|slab)", name, re.I) or re.search(r"floor\s*(\d+)", name, re.I)
+    return min(40, max(1, int(m[1]))) if m else None
+
+def new_sample():
+    ws = flow.new_workspace("Sample project", sample=True)
+    for name, role in (("You", "crm"), ("Ravi", "engineer"), ("Meera", "architect"), ("Mr Shah", "vp"), ("Dev", "manager"), ("Sunny", "sales")): flow.add_person(ws, name, role)
+    def seed(tower, name, plan, amount, flats, photos=False, **more):
+        sid = flow.add_stage(ws, tower, name, plan, amount, flats)
+        if more: db.run(f"UPDATE stages SET {','.join(k + '=?' for k in more)} WHERE id=?", *more.values(), sid)
+        if photos:
+            for n in range(4): db.run("INSERT INTO photos(stage_id,round,file_id) VALUES(?,1,'sample')", sid)
+        return sid
+    d, at = db.day, db.stamp()
+    seed("B", "7th floor slab", d(-1), 1.9, 18, True, status="crm", due=d(1), finished=d(-1), cert_no="AC-042", cert_file="sample", approved_at=at)
+    seed("A", "9th floor slab", d(2), 2.1, 20)
+    seed("A", "4th floor brickwork", d(-5), 1.2, 16, True, status="vp", due=d(-1), finished=d(-6), cert_no="AC-041", cert_file="sample")
+    seed("B", "8th floor slab", d(22), 1.9, 18, locked=1)
+    seed("C", "1st floor slab", d(-13), .8, 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", approved_at=d(-11), raised_at=d(-9))
+    db.run("DELETE FROM history WHERE ws=?", ws)
+    s = db.row("SELECT * FROM stages WHERE ws=? AND status='vp'", ws)
+    talk.announce(s)
+    return db.row("SELECT * FROM workspaces WHERE id=?", ws)
+
+def state():
+    w, items = g.ws, []
+    for s in db.rows("SELECT * FROM stages WHERE ws=? ORDER BY id", w["id"]):
+        n, pics = floor_of(s["name"]), flow.photos(s)
+        items.append({"id": s["id"], "t": s["tower"], "n": n or 1, "nf": not n, "m": flow.title(s), "amt": s["amount"], "flats": s["flats"], "plan": s["plan"], "askon": s["ask_on"], "lock": bool(s["locked"]),
+                      "st": s["status"], "due": s["due"], "fin": s["finished"], "cert": s["cert_no"], "ok": s["approved_at"], "raised": s["raised_at"], "why": s["blocked"], "back": s["sent_back"],
+                      "q": s["question"], "called": bool(s["called"]), "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
+                      "certurl": f"/cert/{s['id']}" if s["cert_file"] and s["cert_file"] != "sample" else None,
+                      "log": db.rows("SELECT at,who,action,detail FROM history WHERE stage_id=? ORDER BY id DESC LIMIT 30", s["id"])[::-1]})
+    chats = {}
+    if w["sample"]:
+        for p in db.rows("SELECT * FROM people WHERE ws=?", w["id"]):
+            if p["role"] in CHAT_ROLES:
+                chats[p["role"]] = db.rows("SELECT mine,text,photos,stage_id stage FROM messages WHERE person_id=? ORDER BY id DESC LIMIT 40", p["id"])[::-1]
+                chats[p["role"] + "_step"] = p["step"]
+    return jsonify(today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "pics": SAMPLE_PICS if w["sample"] else []})
+
+def create_app():
+    db.init()
+    app = Flask(__name__, static_folder="static", static_url_path="/static")
+    app.secret_key = secret()
+    app.config.update(MAX_CONTENT_LENGTH=100_000, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=os.environ.get("HTTPS", "0") == "1",
+                      PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30, SEND_FILE_MAX_AGE_DEFAULT=3600)
+
+    def enter():
+        """Who is this? Only the signed cookie decides the workspace."""
+        w = session.get("key") and db.row("SELECT * FROM workspaces WHERE key=? AND sample=1", session["key"])
+        if not w: return False
+        g.ws, g.role, g.name = w, "crm", "You"
+        return True
+
+    @app.before_request
+    def guard():
+        if request.path.startswith("/api/") and request.method == "POST" and (request.headers.get("X-SiteYes") != "1" or not request.is_json):
+            abort(403)      # another site cannot send this header
+        if request.path.startswith(("/api/", "/photo/", "/cert/")) and request.path != "/api/sample" and not enter():
+            return jsonify(error="Please start again."), 401
+        if request.path.startswith("/api/") and request.method == "POST" and request.path != "/api/sample":
+            if too_many("post", 120, 60): return jsonify(error="Too many taps. Please wait a minute."), 429
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict): abort(400)
+            g.body = body
+            if g.ws["sample"] and body.get("as") in ("crm", "sales", *CHAT_ROLES): g.role = body["as"]     # only a sample lets you switch
+
+    @app.after_request
+    def headers(r):
+        r.headers.update({"X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY",
+                          "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+        if request.path.startswith(("/api/", "/app", "/photo", "/cert")): r.headers["Cache-Control"] = "no-store"
+        return r
+
+    @app.errorhandler(Refused)
+    def refused(e): return jsonify(error=str(e)), 409
+
+    @app.get("/")
+    def site(): return send_from_directory(app.static_folder, "site.html")
+
+    @app.get("/app")
+    def page(): return send_from_directory(app.static_folder, "app.html")
+
+    @app.get("/healthz")
+    def health():
+        db.row("SELECT 1")
+        return "ok"
+
+    @app.post("/api/sample")
+    def sample():
+        if too_many("sample", int(os.environ.get("SAMPLES_PER_HOUR", "20")), 3600): return jsonify(error="Many samples were started from this network. Please try again in an hour."), 429
+        g.ws, g.role, g.name = new_sample(), "crm", "You"
+        session.clear(); session.permanent = True; session["key"] = g.ws["key"]
+        return state()
+
+    app.get("/api/state")(lambda: state())
+
+    def sid():
+        try: return int(g.body.get("stage"))
+        except (TypeError, ValueError): raise Refused("That stage was not found.")
+
+    @app.post("/api/act")
+    def act():
+        if g.role != "crm": raise Refused("Only the CRM team can do that.")
+        what = g.body.get("action")
+        if what not in ("ask", "plan", "lock", "raise", "unraise"): raise Refused("SiteYes cannot do that.")
+        s = flow.act(g.ws["id"], sid(), "crm", what, who=g.name if not g.ws["sample"] else "CRM team", plan=g.body.get("plan"), locked=g.body.get("locked"))
+        if what == "ask": talk.announce(s)
+        return state()
+
+    @app.post("/api/called")
+    def called():
+        s = flow.stage(g.ws["id"], sid())
+        db.run("UPDATE stages SET called=? WHERE id=?", int(bool(g.body.get("called"))), s["id"])
+        return state()
+
+    @app.post("/api/stage")
+    def stage():
+        if g.role != "crm": raise Refused("Only the CRM team can do that.")
+        b = g.body
+        tower, name = str(b.get("tower") or "").strip()[:40], str(b.get("name") or "").strip()[:80]
+        if tower.lower().startswith("tower "): tower = tower[6:].strip()
+        if not tower or not name: raise Refused("Give the tower and the stage.")
+        if db.row("SELECT COUNT(*) n FROM stages WHERE ws=?", g.ws["id"])["n"] >= 500: raise Refused("This project already has 500 stages.")
+        try: amount, flats = float(b.get("amount") or 0), int(b.get("flats") or 0)
+        except (TypeError, ValueError): raise Refused("Amount and flats must be numbers.")
+        if not 0 <= amount <= 10000 or not 0 <= flats <= 5000: raise Refused("Check the amount and the number of flats.")
+        try: flow.add_stage(g.ws["id"], tower, name, flow.past(b.get("plan"), "planned date").isoformat(), amount, flats)
+        except sqlite3.IntegrityError: raise Refused("That stage is already on your list.")
+        return state()
+
+    # The sample chat stands in for Telegram. Real people answer in Telegram only.
+    def chatting():
+        if not g.ws["sample"] or g.role not in CHAT_ROLES: raise Refused("Please answer in Telegram.")
+        return db.row("SELECT * FROM people WHERE ws=? AND role=?", g.ws["id"], g.role), flow.stage(g.ws["id"], sid())
+
+    @app.post("/api/tap")
+    def tap():
+        p, s = chatting()
+        talk.tap(p, s, str(g.body.get("what")))
+        return state()
+
+    @app.post("/api/reply")
+    def reply():
+        p, s = chatting()
+        text, n = str(g.body.get("text") or "").strip()[:500], 4 if g.body.get("photos") else 0
+        talk.reply(p, s, text, [("sample", None)] * n, "sample" if g.body.get("cert") else None)
+        if p["role"] == "engineer": talk.settle(p, s["id"], text)
+        return state()
+
+    @app.get("/photo/<int:pid>")
+    def photo(pid):
+        x = db.row("SELECT p.name FROM photos p JOIN stages s ON s.id=p.stage_id WHERE p.id=? AND s.ws=?", pid, g.ws["id"])
+        return send_from_directory((db.folder() / "photos").resolve(), x["name"]) if x and x["name"] else abort(404)
+
+    @app.get("/cert/<int:stage_id>")
+    def cert(stage_id):
+        s = flow.stage(g.ws["id"], stage_id)
+        return send_from_directory((db.folder() / "photos").resolve(), s["cert_file"].split(":")[2]) if s["cert_file"] and s["cert_file"].count(":") == 2 else abort(404)
+
+    return app

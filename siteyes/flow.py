@@ -38,9 +38,10 @@ def add_person(ws, name, role, tower=""):
 
 def add_stage(ws, tower, name, plan, amount=0, flats=0, locked=False):
     date.fromisoformat(plan)
-    status = "draft" if plan <= db.day(ASK_BEFORE) and not locked else "planned"
-    _, sid = db.run("INSERT INTO stages(ws,tower,name,plan,amount,flats,locked,status) VALUES(?,?,?,?,?,?,?,?)",
-                    ws, tower.strip(), name.strip(), plan, amount, flats, int(locked), status)
+    ask_on = db.day(-ASK_BEFORE, plan)
+    status = "draft" if ask_on <= db.today().isoformat() and not locked else "planned"
+    _, sid = db.run("INSERT INTO stages(ws,tower,name,plan,ask_on,amount,flats,locked,status) VALUES(?,?,?,?,?,?,?,?,?)",
+                    ws, tower.strip(), name.strip(), plan, ask_on, amount, flats, int(locked), status)
     log(ws, sid, "CRM team", "added", f"Planned for {db.nice(plan)}")
     return sid
 
@@ -57,6 +58,12 @@ def people(ws, role, tower=None):
     if tower is not None:
         found = [p for p in found if p["tower"].lower() == tower.lower()] or [p for p in found if not p["tower"]]
     return found
+
+def drop_old_samples(days=14):
+    """Sample projects are thrown away after two weeks."""
+    for w in db.rows("SELECT id FROM workspaces WHERE sample=1 AND created_at<?", db.day(-days)):
+        for t in ("messages", "history", "stages", "people"): db.run(f"DELETE FROM {t} WHERE ws=?", w["id"])
+        db.run("DELETE FROM workspaces WHERE id=?", w["id"])
 
 def photos(s): return db.rows("SELECT * FROM photos WHERE stage_id=? AND round=? ORDER BY id", s["id"], s["round"])
 
@@ -93,7 +100,8 @@ def act(ws, sid, role, action, who=None, **data):
         new = {"status": "draft"}
     elif action == "plan":
         plan = past(data.get("plan"), "planned date").isoformat()
-        new = {"plan": plan, "status": "draft" if plan <= db.day(ASK_BEFORE) and not s["locked"] else "planned"}
+        ask_on = db.day(-ASK_BEFORE, plan)
+        new = {"plan": plan, "ask_on": ask_on, "status": "draft" if ask_on <= db.today().isoformat() and not s["locked"] else "planned"}
         detail = db.nice(plan)
     elif action == "lock":
         new = {"locked": int(bool(data.get("locked"))), "status": "planned"}
@@ -110,7 +118,8 @@ def act(ws, sid, role, action, who=None, **data):
         plan = past(data.get("plan"), "new date")
         if not db.today() <= plan <= date.fromisoformat(db.day(400)):
             raise Refused("The new date must be from today onwards.")
-        new = {"status": "planned", "plan": plan.isoformat(), "locked": 1, "due": None, "question": None, "note": None, "round": s["round"] + 1}
+        # the engineer named this day, so ask on it and not before
+        new = {"status": "planned", "plan": plan.isoformat(), "ask_on": plan.isoformat(), "locked": 1, "due": None, "question": None, "note": None, "round": s["round"] + 1}
         detail = f"New date {db.nice(new['plan'])}"
     elif action == "block":
         why = (data.get("why") or "").strip()[:200]

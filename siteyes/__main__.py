@@ -30,5 +30,6 @@ def background():
 
 if __name__ == "__main__":
     load_env()
+    from .web import create_app
     print("Bot:", background(), flush=True)
-    while True: time.sleep(3600)
+    create_app().run(host="127.0.0.1", port=int(os.environ.get("PORT", "5000")), threaded=True)
