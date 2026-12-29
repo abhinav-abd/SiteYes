@@ -1,7 +1,7 @@
 'use strict';
 const $ = (id) => document.getElementById(id), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ROLES = [['crm', 'CRM team'], ['engineer', 'Engineer'], ['architect', 'Architect'], ['vp', 'VP'], ['sales', 'Sales']], WHO = { engineer: 'engineer', architect: 'architect', vp: 'VP', crm: 'CRM team' };
-let TODAY = '2026-01-01', items = [], chats = {}, me = {}, role = 'crm', open = null, undo = null, said = '', bad = '', ask = '', form = false, moved = null, timer = 0, spin = 0, fresh = false, busy = false;
+let TODAY = '2026-01-01', items = [], chats = {}, me = {}, role = 'crm', open = null, undo = null, said = '', bad = '', ask = '', form = false, moved = null, timer = 0, spin = 0, fresh = false, busy = false, skips = [];
 const add = (d, n) => { const x = new Date(d + 'T00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const fmt = (d) => d ? new Date(d.slice(0, 10) + 'T00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
 const days = (a, b) => { const n = Math.round((new Date(b.slice(0, 10)) - new Date(a.slice(0, 10))) / 864e5); return n + (n === 1 ? ' day' : ' days'); };
@@ -71,6 +71,7 @@ const chat = (i) => {
   const type = role === 'engineer' || why ? `<form class="say" id="say"><input id="msg" maxlength="500" autocomplete="off" aria-label="Your reply" placeholder="${role === 'engineer' ? 'Or type, like kal tak ho jayega' : 'Or type the reason'}"><button class="alt">Send</button></form>` : '';
   return `<div class="chat">${talk}</div><div class="replies">${quick}</div>${type}${others.length ? `<section class="list"><h2>Also waiting</h2>${others.map((x) => `<button type="button" class="row" data-a="open" data-v="${x.id}"><i></i><b>${esc(x.m)}</b><span>${cr(x.amt)}</span></button>`).join('')}</section>` : ''}`;
 };
+const pickFile = (c) => `<label class="${c}" for="file">Upload Excel<input id="file" type="file" accept=".xlsx,.csv"></label>`;
 const adder = () => `<form class="fields" id="new"><h1>Add a stage</h1><div class="pair"><label for="nt">Tower<input id="nt" maxlength="40" required></label><label for="nd">Planned finish<input id="nd" type="date" required></label></div><label for="ns">Stage<input id="ns" maxlength="80" placeholder="7th floor slab" required></label><div class="pair"><label for="na">Amount in crore<input id="na" type="number" step="0.01" min="0" max="10000"></label><label for="nf">Flats<input id="nf" type="number" min="0" max="5000"></label></div><div class="act"><button class="main">Add stage</button>${btn('cancel', 'Cancel', 'alt')}</div></form>`;
 const draw = () => {
   const web = role === 'crm' || role === 'sales', queue = items.filter((i) => i.st === role).sort((a, b) => a.due < b.due ? -1 : 1);
@@ -81,50 +82,55 @@ const draw = () => {
   $('app').className = 'app ' + (busy ? 'busy ' : '') + (i && i.st === 'raised' && web ? 'done' : (web ? role === 'crm' && i && mine(i) : queue.length) ? 'need' : '');
   $('roles').hidden = !me.sample;
   $('roles').innerHTML = ROLES.map(([k, t]) => `<button type="button" data-a="role" data-v="${k}" ${k === role ? 'aria-current="page"' : ''}>${t}${k !== role && k !== 'sales' && items.some((x) => k === 'crm' ? ['crm', 'draft', 'blocked'].includes(x.st) : x.st === k) ? '<i title="Something is waiting"></i>' : ''}</button>`).join('');
-  const note = bad ? `<p class="err" role="alert">${esc(bad)}</p>` : said ? `<div class="undo" role="status"><span>${esc(said)}</span>${undo ? btn('undo', 'Undo', 'link') : ''}</div>` : '';
+  const note = bad ? `<p class="err" role="alert">${esc(bad)}</p>` : (said ? `<div class="undo" role="status"><span>${esc(said)}</span>${undo ? btn('undo', 'Undo', 'link') : ''}</div>` : '') + (skips.length ? `<ul class="skip"><li><b>Not added</b></li>${skips.slice(0, 6).map((x) => `<li>${esc(x)}</li>`).join('')}${skips.length > 6 ? `<li>and ${skips.length - 6} more</li>` : ''}</ul>` : '');
   const go = !web && moved && moved.st !== role && ['engineer', 'architect', 'vp', 'crm'].includes(moved.st) ? `<div class="act"><button type="button" class="alt" data-a="role" data-v="${moved.st}">See it as the ${WHO[moved.st]}</button></div>` : !web && !queue.length ? `<div class="act"><button type="button" class="alt" data-a="role" data-v="crm">Back to the CRM team</button></div>` : '';
   const order = ['crm', 'draft', 'blocked', 'vp', 'architect', 'engineer', 'planned', 'raised'];
-  const list = `<section class="list"><div class="lh"><h2>All stages</h2>${role === 'crm' && !form ? btn('add', 'Add a stage', 'link') : ''}</div>${[...items].sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st) || (a.plan < b.plan ? -1 : 1)).map((x) => `<button type="button" class="row" data-a="open" data-v="${x.id}" ${x.id === open ? 'aria-current="true"' : ''}><i class="${mark(x)}"></i><b>${esc(x.m)}</b><span>${cr(x.amt)}</span><small ${late(x) || x.st === 'blocked' ? 'class="late"' : ''}>${status(x)}</small></button>`).join('')}</section>`;
+  const help = role === 'crm' && !form ? `<p class="help">Your Excel needs a column each for tower, stage and planned date. Amount and flats are optional. ${me.sample ? btn('try', 'Try a sample file', 'link') : ''}</p>` : '';
+  const list = `<section class="list"><div class="lh"><h2>All stages</h2>${role === 'crm' && !form ? `<span class="two">${btn('add', 'Add a stage', 'link')}${pickFile('up')}</span>` : ''}</div>${[...items].sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st) || (a.plan < b.plan ? -1 : 1)).map((x) => `<button type="button" class="row" data-a="open" data-v="${x.id}" ${x.id === open ? 'aria-current="true"' : ''}><i class="${mark(x)}"></i><b>${esc(x.m)}</b><span>${cr(x.amt)}</span><small ${late(x) || x.st === 'blocked' ? 'class="late"' : ''}>${status(x)}</small></button>`).join('')}${help}</section>`;
   const names = { engineer: 'site engineer', architect: 'architect', vp: 'VP' }, gap = (me.missing || []).map((x) => names[x]);
   const people = role === 'crm' && gap.length ? `<p class="note"><b>Not on Telegram yet: ${gap.join(', ')}</b><a href="/people">Add them and send their links</a> so SiteYes can reach them.</p>` : '';
-  $('panel').innerHTML = `<div class="top"><div class="logo">SiteYes</div><span>${role === 'crm' ? (n ? n + ' waiting for you' : 'Nothing is waiting') : role === 'sales' ? 'View only' : 'Telegram preview'}</span></div>${people}${note}<div class="card">${form ? adder() : web ? i ? card(i) : `<h1>No stages yet</h1><p>Add the first floor you want ready for payment.</p>${role === 'crm' ? `<div class="act">${btn('add', 'Add a stage')}</div>` : ''}` : chat(queue.length && !told ? i : null)}</div>${go}${told && queue.length ? `<div class="act">${btn('more', 'Next one waiting', 'alt')}</div>` : ''}${web && items.length ? list : ''}<p class="small" id="foot">${me.sample ? 'Sample project, names, amounts and photos. Nothing is sent to anyone.' : esc(me.workspace || '')}</p><p class="ends">${me.sample ? '<a href="/signup">Use SiteYes on your project</a><a href="/login">Log in</a>' : `${me.role === 'crm' ? '<a href="/people">People</a>' : ''}<a href="/account">Account</a>`}</p>`;
+  $('panel').innerHTML = `<div class="top"><div class="logo">SiteYes</div><span>${role === 'crm' ? (n ? n + ' waiting for you' : 'Nothing is waiting') : role === 'sales' ? 'View only' : 'Telegram preview'}</span></div>${people}${note}<div class="card">${form ? adder() : web ? i ? card(i) : `<h1>No stages yet</h1><p>Add the first floor you want ready for payment.</p>${role === 'crm' ? `<div class="act">${btn('add', 'Add a stage')}${pickFile('alt up')}</div>${help}` : ''}` : chat(queue.length && !told ? i : null)}</div>${go}${told && queue.length ? `<div class="act">${btn('more', 'Next one waiting', 'alt')}</div>` : ''}${web && items.length ? list : ''}<p class="small" id="foot">${me.sample ? 'Sample project, names, amounts and photos. Nothing is sent to anyone.' : esc(me.workspace || '')}</p><p class="ends">${me.sample ? '<a href="/signup">Use SiteYes on your project</a><a href="/login">Log in</a>' : `${me.role === 'crm' ? '<a href="/people">People</a>' : ''}<a href="/account">Account</a>`}</p>`;
   if (typing && $('msg')) $('msg').value = typing; if (logOpen && $('log')) $('log').open = true;
   if (i) tower(); else $('tower').innerHTML = ''; fresh = false;
 };
 // ---- server ----
 const api = async (path, body) => {
-  const r = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SiteYes': '1' }, body: JSON.stringify(body) });
+  const file = body instanceof FormData, r = await fetch('/api/' + path, body === undefined ? {} : file ? { method: 'POST', headers: { 'X-SiteYes': '1' }, body } : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SiteYes': '1' }, body: JSON.stringify(body) });
   const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || 'That did not work. Please try again.'), { code: r.status, login: d.login }); return d;
 };
 const take = (d) => { ({ today: TODAY, items, chats, me } = d); if (!me.sample) role = me.role; };
 const send = async (path, body, ok) => {
   if (busy) return false; busy = true; bad = ''; clearTimeout(timer); $('app').classList.add('busy');
-  try { const before = body.stage || open; take(await api(path, { as: role, ...body })); busy = false; moved = items.find((x) => x.id === before) || null; undo = null; said = ''; fresh = true; ask = ''; if (ok) ok(); draw(); return true; }
+  try { const before = body.stage || open; if (body instanceof FormData) body.append('as', role); const d = await api(path, body instanceof FormData ? body : { as: role, ...body }); take(d); busy = false; moved = items.find((x) => x.id === before) || null; undo = null; said = ''; skips = []; fresh = true; ask = ''; if (ok) ok(d); draw(); return true; }
   catch (e) { busy = false; if (e.code === 401) { location.reload(); return false; } bad = e.message; try { take(await api('state')); } catch {} draw(); return false; }
 };
 const still = matchMedia('(prefers-reduced-motion:reduce)');
 const count = (v) => { cancelAnimationFrame(spin); if (still.matches || !v) return; const t0 = performance.now(), f = (t) => { const k = Math.min(1, (t - t0) / 800), e = $('sum'); if (!e) return; e.textContent = k < 1 ? cr(v * (.05 + .95 * (1 - (1 - k) ** 3))) : cr(v); if (k < 1) spin = requestAnimationFrame(f); }; spin = requestAnimationFrame(f); };
 const next = (wait) => { clearTimeout(timer); const x = items.find((i) => ['crm', 'draft'].includes(i.st) && i.id !== open); if (role !== 'crm' || !x) return; timer = setTimeout(() => { cancelAnimationFrame(spin); open = x.id; draw(); }, wait); };
 const act = (action, data, text, back) => send('act', { stage: open, action, ...data }, () => { said = text; undo = back || null; });
+const upload = (file) => { const b = new FormData(); if (file) b.append('file', file); else b.append('sample', '1');
+  return send('upload', b, ({ upload: u }) => { const n = u.added, m = u.moved; said = [n && `${n} stage${n > 1 ? 's' : ''} added`, m && `${m} date${m > 1 ? 's' : ''} updated`].filter(Boolean).join(', ') || 'Nothing new in this file'; skips = u.skipped; undo = n || m ? { upload: true } : null; }).then(() => { scrollTo(0, 0); $('panel').scrollTop = 0; }); };
 const DO = {
   raise: async () => { const id = open; if (await act('raise', {}, 'Marked as raised', { stage: id, action: 'unraise' })) { count(cur().amt); next(2600); } },
-  later: () => { said = 'Kept on your list'; undo = null; draw(); next(0); },
+  later: () => { skips = []; said = 'Kept on your list'; undo = null; draw(); next(0); },
   ask: async () => { if (await act('ask', {}, 'Engineer asked')) next(1600); },
   week: async () => { const i = cur(); if (await act('plan', { plan: add(i.plan < TODAY ? TODAY : i.plan, 7) }, 'Moved to next week', { stage: i.id, action: 'plan', plan: i.plan })) next(1600); },
   as: () => { role = cur().st; said = ''; moved = null; draw(); },
   photos: () => send('reply', { stage: open, text: $('msg')?.value.trim() || 'ho gaya, kal cast hua', photos: 4 }),
   cert: () => send('reply', { stage: open, text: 'AC-0' + (40 + open % 50), cert: true }),
-  undo: () => { const u = undo; clearTimeout(timer); cancelAnimationFrame(spin); open = u.stage; send('act', u, () => { said = 'Undone'; }); },
+  undo: () => { const u = undo; clearTimeout(timer); cancelAnimationFrame(spin); if (u.upload) { send('upload/undo', {}, (d) => { said = d.kept ? `Undone, except ${d.kept} already sent to an engineer` : 'Undone'; }); return; } open = u.stage; send('act', u, () => { said = 'Undone'; }); },
+  try: () => upload(null),
   more: () => { moved = null; draw(); },
   add: () => { form = true; said = ''; bad = ''; clearTimeout(timer); draw(); $('nt').focus({ preventScroll: true }); scrollTo(0, 0); $('panel').scrollTop = 0; }, cancel: () => { form = false; bad = ''; draw(); }
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b || busy) return; const { a, v } = b.dataset;
-  if (a === 'open') { clearTimeout(timer); open = +v; said = bad = ''; undo = null; form = false; moved = null; draw(); if (innerWidth <= 860) scrollTo({ top: 0, behavior: 'smooth' }); else $('panel').scrollTop = 0; }
-  else if (a === 'role') { clearTimeout(timer); role = v; said = bad = ask = ''; undo = null; form = false; const w = moved && mine(moved) ? moved : items.find(mine); if (w) open = w.id; moved = null; draw(); scrollTo(0, 0); $('panel').scrollTop = 0; }
+  if (a === 'open') { clearTimeout(timer); open = +v; said = bad = ''; skips = []; undo = null; form = false; moved = null; draw(); if (innerWidth <= 860) scrollTo({ top: 0, behavior: 'smooth' }); else $('panel').scrollTop = 0; }
+  else if (a === 'role') { clearTimeout(timer); role = v; said = bad = ask = ''; skips = []; undo = null; form = false; const w = moved && mine(moved) ? moved : items.find(mine); if (w) open = w.id; moved = null; draw(); scrollTo(0, 0); $('panel').scrollTop = 0; }
   else if (a.startsWith('tap-')) send('tap', { stage: open, what: a.slice(4) }).then(() => $('msg')?.focus({ preventScroll: true }));
   else if (a.startsWith('say-')) send('reply', { stage: open, text: a.slice(4) });
   else { DO[a](); if (innerWidth <= 860 && ['raise', 'ask', 'week', 'later'].includes(a)) scrollTo({ top: 0, behavior: 'smooth' }); } });
 document.addEventListener('change', (e) => { const id = e.target.id;
+  if (id === 'file') { const f = e.target.files[0]; if (f && f.size > 5e6) { bad = 'This file is over 5 MB. Keep only the plan sheet and try again.'; draw(); } else if (f) upload(f); return; }
   if (id === 'pd' && e.target.value) { const i = cur(); act('plan', { plan: e.target.value }, 'Date changed', { stage: i.id, action: 'plan', plan: i.plan }); }
   else if (id === 'lk') act('lock', { locked: e.target.checked }, e.target.checked ? 'Date fixed' : 'Date not fixed');
   else if (id === 'called') send('called', { stage: open, called: e.target.checked }); });

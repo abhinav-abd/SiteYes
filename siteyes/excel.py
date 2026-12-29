@@ -1,0 +1,115 @@
+"""Reads a builder's plan (.xlsx or .csv) into stages. Any column order; title rows above the headings are fine."""
+import csv, io, json, re, zipfile
+from datetime import date, datetime, timedelta
+from openpyxl import load_workbook
+from . import db, flow
+from .flow import Refused
+
+COLUMNS = {"tower": r"tower|block|wing|building", "stage": r"stage|milestone|activity|work|slab", "date": r"plan|date|target|finish|due", "amount": r"amount|amt|demand|value|₹|\brs\b", "flats": r"flat|unit"}
+MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+MOST = 200
+
+def sheets(name, data):
+    name = name.lower()
+    if name.endswith(".csv"):
+        for code in ("utf-8-sig", "utf-16", "cp1252"):
+            try: return [list(csv.reader(io.StringIO(data.decode(code))))[:2000]]
+            except (UnicodeError, csv.Error): pass
+        raise Refused("This file could not be read. Save it again as .xlsx and retry.")
+    if not name.endswith(".xlsx"): raise Refused("Save the file as .xlsx or .csv, then upload it again.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            if sum(i.file_size for i in z.infolist()) > 60_000_000: raise Refused("This file is too large. Keep only the plan sheet and try again.")
+        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        found = [[list(r) for r in s.iter_rows(max_row=2000, max_col=60, values_only=True)] for s in book.worksheets[:10]]
+        book.close()
+        return found
+    except Refused: raise
+    except Exception: raise Refused("This file could not be read. Save it again as .xlsx and retry.")
+
+def text(v): return "" if v is None else str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip()
+
+def headings(rows):
+    for n, row in enumerate(rows[:15]):
+        words, at = [text(c).lower() for c in row], {}
+        for key, pattern in COLUMNS.items():
+            hit = next((i for i, w in enumerate(words) if w and i not in at.values() and re.search(pattern, w)), None)
+            if hit is not None: at[key] = hit
+        if {"tower", "stage", "date"} <= at.keys(): return n, at
+    return None
+
+def day(v):
+    """Indian order: day, then month."""
+    if isinstance(v, datetime): return v.date()
+    if isinstance(v, date): return v
+    if isinstance(v, (int, float)): return date(1899, 12, 30) + timedelta(days=int(v)) if 30000 < v < 80000 else None
+    s = text(v)
+    if m := re.match(r"(\d{4})-(\d\d?)-(\d\d?)", s): y, mo, d = map(int, m.groups())
+    elif m := re.fullmatch(r"(\d\d?)[/.\-](\d\d?)[/.\-](\d{4}|\d\d)", s): d, mo, y = map(int, m.groups())
+    elif (m := re.fullmatch(r"(\d\d?)(?:st|nd|rd|th)?[\s\-]*([a-z]{3})[a-z]*[\s,\-]*(\d{4}|\d\d)", s, re.I)) and m[2].lower() in MONTHS: d, mo, y = int(m[1]), MONTHS.index(m[2].lower()) + 1, int(m[3])
+    else: return None
+    try: return date(y + 2000 if y < 100 else y, mo, d)
+    except ValueError: return None
+
+def crore(v, heading):
+    s, heading = re.sub(r"[₹,\s]|^rs\.?", "", text(v).lower()), heading.lower()
+    m = re.match(r"\d+(\.\d+)?", s)
+    if not m: return 0
+    n, unit = float(m[0]), s[m.end():]
+    if unit.startswith("cr"): out = n
+    elif unit.startswith("l"): out = n / 100
+    elif re.search(r"\bcr|crore", heading): out = n
+    elif re.search(r"lakh|lac", heading): out = n / 100
+    else: out = n / 1e7 if n > 1000 else n
+    return round(out, 4) if out <= 10000 else 0
+
+def load(ws, name, data):
+    for rows in sheets(name, data):
+        if found := headings(rows): return add(ws, rows, *found)
+    raise Refused("No tower, stage and planned date columns were found in this file.")
+
+def add(ws, rows, top, at):
+    """Adds what it can and explains every row it could not add. A stage already in progress is never changed."""
+    old = {(s["tower"].lower(), s["name"].lower()): s for s in db.rows("SELECT * FROM stages WHERE ws=?", ws)}
+    cell = lambda r, k: r[at[k]] if k in at and at[k] < len(r) else None
+    new, moved, skipped, seen, room = [], [], [], set(), min(MOST, 500 - len(old))
+    for n, r in enumerate(rows[top + 1:], top + 2):
+        if not any(text(c) for c in r): continue
+        tower = re.sub(r"^(tower|block|wing|building)\s*", "", text(cell(r, "tower")), flags=re.I)[:40]
+        stage = text(cell(r, "stage"))[:80]
+        if not tower or not stage:
+            skipped.append(f"Row {n}: no {'stage' if tower else 'tower'}"); continue
+        label, key, plan = f"Row {n}, Tower {tower}, {stage}", (tower.lower(), stage.lower()), day(cell(r, "date"))
+        if not plan: skipped.append(f"{label}: {'date not understood' if text(cell(r, 'date')) else 'no planned date'}")
+        elif not 2000 <= plan.year <= 2100: skipped.append(f"{label}: check the year")
+        elif key in seen: skipped.append(f"{label}: listed twice")
+        elif key in old and old[key]["status"] not in ("planned", "draft"): skipped.append(f"{label}: already in progress")
+        elif key in old and old[key]["plan"] == plan.isoformat(): skipped.append(f"{label}: already here")
+        elif key in old: moved.append((old[key], plan.isoformat()))
+        elif len(new) >= room: skipped.append(f"Row {n} onwards: only {room} stages can be added at once"); break
+        else:
+            flats = re.match(r"\d+", text(cell(r, "flats")))
+            new.append((tower, stage, plan.isoformat(), crore(cell(r, "amount"), text(cell(rows[top], "amount"))), min(5000, int(flats[0])) if flats else 0))
+        seen.add(key)
+    ids = [flow.add_stage(ws, t, s, p, a, f) for t, s, p, a, f in new]
+    back = [{k: s[k] for k in ("id", "plan", "ask_on", "status")} for s, _ in moved]
+    for s, plan in moved: flow.act(ws, s["id"], "crm", "plan", plan=plan)
+    db.run("UPDATE workspaces SET undo=? WHERE id=?", json.dumps({"added": ids, "moved": back}) if ids or back else None, ws)
+    return {"added": len(ids), "moved": len(back), "skipped": skipped}
+
+def undo(ws):
+    """Takes back the last upload, except stages that have since been sent to an engineer."""
+    kept, saved = 0, db.row("SELECT undo FROM workspaces WHERE id=?", ws)["undo"]
+    if not saved: raise Refused("There is nothing to undo.")
+    saved = json.loads(saved)
+    for sid in saved["added"]:
+        kept += not db.run("DELETE FROM stages WHERE id=? AND ws=? AND status IN ('planned','draft')", sid, ws)[0]
+    for s in saved["moved"]:
+        db.run("UPDATE stages SET plan=?, ask_on=?, status=? WHERE id=? AND ws=? AND status IN ('planned','draft')", s["plan"], s["ask_on"], s["status"], s["id"], ws)
+    db.run("UPDATE workspaces SET undo=NULL WHERE id=?", ws)
+    return kept
+
+def sample():
+    """A small plan with two mistakes in it, to show what happens."""
+    f = lambda n: (db.today() + timedelta(days=n)).strftime("%d %b %Y")
+    return "\n".join(["Project plan,,,,", "Tower,Stage,Planned finish,Amount (cr),Flats", f"C,2nd floor slab,{f(27)},1,12", f"C,3rd floor slab,{f(45)},1,12", f"D,14th floor slab,{f(1)},2.4,24", "A,10th floor slab,,2.1,20", f"B,7th floor slab,{f(3)},1.9,18"]).encode()

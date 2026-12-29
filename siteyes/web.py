@@ -2,7 +2,7 @@
 import os, re, secrets, sqlite3, time
 from collections import defaultdict, deque
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
-from . import backup, db, door, events, flow, talk
+from . import backup, db, door, events, excel, flow, talk
 from .flow import Refused
 
 SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
@@ -51,7 +51,7 @@ def new_sample():
     talk.announce(s)
     return db.row("SELECT * FROM workspaces WHERE id=?", ws)
 
-def state():
+def state(**more):
     events.seen(g.ws)
     w, items = g.ws, []
     for s in db.rows("SELECT * FROM stages WHERE ws=? ORDER BY id", w["id"]):
@@ -67,7 +67,7 @@ def state():
             if p["role"] in CHAT_ROLES:
                 chats[p["role"]] = db.rows("SELECT mine,text,photos,stage_id stage FROM messages WHERE person_id=? ORDER BY id DESC LIMIT 40", p["id"])[::-1]
                 chats[p["role"] + "_step"] = p["step"]
-    return jsonify(today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "pics": SAMPLE_PICS if w["sample"] else [],
+    return jsonify(**more, today=db.today().isoformat(), items=items, chats=chats, me={"sample": bool(w["sample"]), "workspace": w["name"], "role": g.role, "name": g.name, "pics": SAMPLE_PICS if w["sample"] else [],
                        "missing": [] if w["sample"] else [r for r in CHAT_ROLES if not db.row("SELECT 1 FROM people WHERE ws=? AND role=? AND chat_id IS NOT NULL", w["id"], r)]})
 
 def create_app():
@@ -94,13 +94,14 @@ def create_app():
 
     @app.before_request
     def guard():
-        if request.path.startswith("/api/") and request.method == "POST" and (request.headers.get("X-SiteYes") != "1" or not request.is_json):
+        if request.path.startswith("/api/") and request.method == "POST" and (request.headers.get("X-SiteYes") != "1" or not request.is_json and request.path != "/api/upload"):
             abort(403)      # another site cannot send this header
         if request.path.startswith(("/api/", "/photo/", "/cert/")) and request.path != "/api/sample" and not enter():
             return jsonify(error="Please log in again." if session.get("uid") else "Please start again.", login=bool(session.get("uid"))), 401
         if request.path.startswith("/api/") and request.method == "POST" and request.path != "/api/sample":
-            if too_many("post", 120, 60): return jsonify(error="Too many taps. Please wait a minute."), 429
-            body = request.get_json(silent=True)
+            if too_many("post", 600, 60): return jsonify(error="Too many taps. Please wait a minute."), 429
+            if request.path == "/api/upload": request.max_content_length = 5_000_000
+            body = request.form.to_dict() if request.path == "/api/upload" else request.get_json(silent=True)
             if not isinstance(body, dict): abort(400)
             g.body = body
             if g.ws["sample"] and body.get("as") in ("crm", "sales", *CHAT_ROLES): g.role = body["as"]     # only a sample lets you switch
@@ -129,7 +130,7 @@ def create_app():
 
     @app.post("/api/sample")
     def sample():
-        if too_many("sample", int(os.environ.get("SAMPLES_PER_HOUR", "20")), 3600): return jsonify(error="Many samples were started from this network. Please try again in an hour."), 429
+        if too_many("sample", int(os.environ.get("SAMPLES_PER_HOUR", "200")), 3600): return jsonify(error="Many samples were started from this network. Please try again in an hour."), 429
         g.ws, g.role, g.name = new_sample(), "crm", "You"
         session.clear(); session.permanent = True; session["key"] = g.ws["key"]
         return state()
@@ -169,6 +170,22 @@ def create_app():
         try: flow.add_stage(g.ws["id"], tower, name, flow.past(b.get("plan"), "planned date").isoformat(), amount, flats)
         except sqlite3.IntegrityError: raise Refused("That stage is already on your list.")
         return state()
+
+    @app.post("/api/upload")
+    def upload():
+        if g.role != "crm": raise Refused("Only the CRM team can do that.")
+        if too_many("upload", 20, 600): raise Refused("Too many uploads. Please wait ten minutes.")
+        f = request.files.get("file")
+        if not f and not g.body.get("sample"): raise Refused("Choose a file first.")
+        return state(upload=excel.load(g.ws["id"], f.filename or "", f.read()) if f else excel.load(g.ws["id"], "sample.csv", excel.sample()))
+
+    @app.post("/api/upload/undo")
+    def upload_undo():
+        if g.role != "crm": raise Refused("Only the CRM team can do that.")
+        return state(kept=excel.undo(g.ws["id"]))
+
+    @app.errorhandler(413)
+    def too_big(e): return jsonify(error="This file is over 5 MB. Keep only the plan sheet and try again."), 413
 
     # The sample chat stands in for Telegram. Real people answer in Telegram only.
     def chatting():
