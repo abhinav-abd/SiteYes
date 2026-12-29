@@ -5,7 +5,8 @@ from openpyxl import load_workbook
 from . import db, flow
 from .flow import Refused
 
-COLUMNS = {"tower": r"tower|block|wing|building", "stage": r"stage|milestone|activity|work|slab", "date": r"plan|date|target|finish|due", "amount": r"amount|amt|demand|value|₹|\brs\b", "flats": r"flat|unit"}
+# price is what the flats cost in full. amount is the demand for that stage only
+COLUMNS = {"share": r"^(?!.*(complet|progress|done|cumul)).*(%|percent|\bshare\b|\bclp$)", "price": r"^(?!.*(demand|due|date)).*(price|\bvalue\b|\bcost\b|agreement (amount|amt))", "tower": r"tower|block|wing|building", "stage": r"stage|milestone|activity|work|slab", "date": r"plan|date|target|finish|due", "amount": r"amount|amt|demand|₹|\brs\b", "flats": r"flat|unit"}
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 MOST = 200
 
@@ -63,6 +64,14 @@ def crore(v, heading):
     else: out = n / 1e7 if n > 1000 else n
     return round(out, 4) if out <= 10000 else 0
 
+def percent(v):
+    """10, "10%" or an Excel cell formatted as 10%, which holds 0.1."""
+    m = re.match(r"\d+(\.\d+)?", text(v))
+    if not m: return 0
+    n = float(m[0])
+    if isinstance(v, float) and 0 < n < 1: n = round(n * 100, 4)
+    return n if n <= 100 else 0
+
 def load(ws, name, data):
     for rows in sheets(name, data):
         if found := headings(rows): return add(ws, rows, *found)
@@ -89,9 +98,14 @@ def add(ws, rows, top, at):
         elif len(new) >= room: skipped.append(f"Row {n} onwards: only {room} stages can be added at once"); break
         else:
             flats = re.match(r"\d+", text(cell(r, "flats")))
-            new.append((tower, stage, plan.isoformat(), crore(cell(r, "amount"), text(cell(rows[top], "amount"))), min(5000, int(flats[0])) if flats else 0))
+            flats, title = min(5000, int(flats[0])) if flats else 0, lambda k: text(cell(rows[top], k))
+            amount, price, share = crore(cell(r, "amount"), title("amount")), crore(cell(r, "price"), title("price")), percent(cell(r, "share"))
+            one = re.search(r"flat|unit|avg|average", title("price"), re.I)         # the price of one flat, not of all of them
+            if price and not amount and (why := "no share (%)" if not share else "no number of flats" if one and not flats else ""): skipped.append(f"{label}: added, but with no amount, because it has {why}")
+            price = price * (flats if one else 1)
+            new.append((tower, stage, plan.isoformat(), amount, flats, 0 if amount else price, 0 if amount else share))
         seen.add(key)
-    ids = [flow.add_stage(ws, t, s, p, a, f) for t, s, p, a, f in new]
+    ids = [flow.add_stage(ws, t, s, p, a, f, price=full, share=share) for t, s, p, a, f, full, share in new]
     back = [{k: s[k] for k in ("id", "plan", "ask_on", "status")} for s, _ in moved]
     for s, plan in moved: flow.act(ws, s["id"], "crm", "plan", plan=plan)
     db.run("UPDATE workspaces SET undo=? WHERE id=?", json.dumps({"added": ids, "moved": back}) if ids or back else None, ws)
@@ -112,4 +126,4 @@ def undo(ws):
 def sample():
     """A small plan with two mistakes in it, to show what happens."""
     f = lambda n: (db.today() + timedelta(days=n)).strftime("%d %b %Y")
-    return "\n".join(["Project plan,,,,", "Tower,Stage,Planned finish,Amount (cr),Flats", f"C,2nd floor slab,{f(27)},1,12", f"C,3rd floor slab,{f(45)},1,12", f"D,14th floor slab,{f(1)},2.4,24", "A,10th floor slab,,2.1,20", f"B,7th floor slab,{f(3)},1.9,18"]).encode()
+    return "\n".join(["Project plan,,,,,", "Tower,Stage,Planned finish,Flat price (cr),Flats sold,Share %", f"C,2nd floor slab,{f(27)},1,12,10", f"C,3rd floor slab,{f(45)},1,12,10", f"D,14th floor slab,{f(1)},1,24,10", "A,10th floor slab,,1.05,20,10", f"B,7th floor slab,{f(3)},1.05,18,10"]).encode()
