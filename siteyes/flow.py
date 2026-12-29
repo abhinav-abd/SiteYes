@@ -76,6 +76,16 @@ def split(s, done):
     log(s["ws"], sid, "SiteYes", "added", f"Flats not finished yet. Asks again on {db.nice(later)}")
     return stage(s["ws"], sid)
 
+def remove(ws, sid):
+    """Take a stage off the list for good. A raised demand stays, as the record of what buyers were asked to pay."""
+    s = stage(ws, sid)
+    if s["status"] == "raised": raise Refused("This demand is already raised, so the stage stays as your record.")
+    db.run("DELETE FROM outbox WHERE stage_id=? AND sent_at IS NULL", sid)
+    db.run("DELETE FROM messages WHERE stage_id=? AND ws=?", sid, ws)
+    db.run("UPDATE people SET step=NULL, stage_id=NULL WHERE stage_id=? AND ws=?", sid, ws)
+    if not db.run("DELETE FROM stages WHERE id=? AND ws=? AND status<>'raised'", sid, ws)[0]: raise Refused("This stage has already moved on.")
+    return s
+
 def cert_rule(ws): return db.row("SELECT cert FROM workspaces WHERE id=?", ws)["cert"] or "required"
 def cert_ok(s):
     """The certificate is in, or this project does not hold the demand for it."""

@@ -110,20 +110,33 @@ def add(ws, rows, top, at):
             new.append((tower, stage, plan.isoformat(), amount, flats, 0 if amount else price, 0 if amount else share, units))
         seen.add(key)
     ids = [flow.add_stage(ws, t, s, p, a, f, price=full, share=share, units=units) for t, s, p, a, f, full, share, units in new]
-    back = [{k: s[k] for k in ("id", "plan", "ask_on", "status")} for s, _ in moved]
+    back = [{**{k: s[k] for k in ("id", "plan", "ask_on", "status")}, "to": plan} for s, plan in moved]
     for s, plan in moved: flow.act(ws, s["id"], "crm", "plan", plan=plan)
-    db.run("UPDATE workspaces SET undo=? WHERE id=?", json.dumps({"added": ids, "moved": back}) if ids or back else None, ws)
+    db.run("UPDATE workspaces SET undo=? WHERE id=?", json.dumps({"added": ids, "moved": back, "at": db.stamp()}) if ids or back else None, ws)
     return {"added": len(ids), "moved": len(back), "skipped": skipped}
 
+UNTOUCHED = """status IN ('planned','draft') AND round=1 AND id NOT IN (SELECT stage_id FROM delays WHERE ws=stages.ws) AND id NOT IN (SELECT stage_id FROM calls WHERE ws=stages.ws)
+  AND id NOT IN (SELECT stage_id FROM messages WHERE ws=stages.ws AND stage_id IS NOT NULL)"""
+
+def last(ws):
+    """What can still be undone from the last upload, or None."""
+    saved = json.loads(db.row("SELECT undo FROM workspaces WHERE id=?", ws)["undo"] or "null")
+    if not saved: return None
+    ready = {x["id"] for x in db.rows(f"SELECT id FROM stages WHERE ws=? AND {UNTOUCHED}", ws)}
+    added, plans = len(ready & set(saved["added"])), {x["id"]: x["plan"] for x in db.rows("SELECT id, plan FROM stages WHERE ws=? AND status IN ('planned','draft')", ws)}
+    moved = sum(plans.get(s["id"]) == s.get("to", plans.get(s["id"], "")) for s in saved["moved"])
+    return {"added": added, "moved": moved, "at": saved.get("at")} if added or moved else None
+
 def undo(ws):
-    """Takes back the last upload, except stages that have since been sent to the project manager."""
+    """Takes back the last upload, except stages that anyone has worked on since."""
     kept, saved = 0, db.row("SELECT undo FROM workspaces WHERE id=?", ws)["undo"]
     if not saved: raise Refused("There is nothing to undo.")
     saved = json.loads(saved)
     for sid in saved["added"]:
-        kept += not db.run("DELETE FROM stages WHERE id=? AND ws=? AND status IN ('planned','draft')", sid, ws)[0]
+        db.run(f"DELETE FROM stages WHERE id=? AND ws=? AND {UNTOUCHED}", sid, ws)
+        kept += bool(db.row("SELECT 1 FROM stages WHERE id=? AND ws=?", sid, ws))
     for s in saved["moved"]:
-        db.run("UPDATE stages SET plan=?, ask_on=?, status=? WHERE id=? AND ws=? AND status IN ('planned','draft')", s["plan"], s["ask_on"], s["status"], s["id"], ws)
+        db.run("UPDATE stages SET plan=?, ask_on=?, status=? WHERE id=? AND ws=? AND status IN ('planned','draft') AND plan=COALESCE(?,plan)", s["plan"], s["ask_on"], s["status"], s["id"], ws, s.get("to"))
     db.run("UPDATE workspaces SET undo=NULL WHERE id=?", ws)
     return kept
 

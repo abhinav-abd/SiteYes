@@ -143,3 +143,15 @@ def test_the_sample_chat_shows_ticks_and_counts_each_reason(v):
     assert {x["kind"]: x["n"] for x in d["me"]["why"]} == {"drawings": 1, "material": 1, "labour": 1}
     d = v.ok("tap", stage=four, what="c-done", **pm); assert d["chats"]["quick"] == {"stage": four, "buttons": [["Change", "change"]]}
     d = v.ok("reply", stage=four, text="steel truck stuck at the plant", **pm); assert "truck" in v.item(d, "4th")["moved"]["words"]
+
+def test_a_stage_can_be_removed_but_not_a_raised_one(v):
+    d = v.first; seven, four, raised = (v.item(d, x)["id"] for x in ("7th floor", "4th floor", "Plinth"))
+    assert v.post("stage/remove", stage=seven, **{"as": "sales"}).status_code == 409 and v.post("stage/remove", stage=raised).status_code == 409 and v.post("stage/remove", stage=999).status_code == 409
+    d = v.ok("stage/remove", stage=seven); assert not [i for i in d["items"] if i["id"] == seven] and not db.rows("SELECT 1 FROM photos WHERE stage_id=?", seven)
+    v.ok("reply", stage=four, text="not finished", **{"as": "manager"}); d = v.ok("stage/remove", stage=four)
+    assert "ignore Tower E, 4th floor slab" in d["chats"]["manager"][-1]["text"] and not d["chats"].get("quick") and v.post("tap", stage=four, what="fin", **{"as": "manager"}).status_code == 409
+
+def test_the_upload_undo_stays_on_the_page(v):
+    assert v.first["me"]["upload"] is None
+    v.c.post("/api/upload", data={"sample": "1"}, headers={"X-SiteYes": "1"}); d = v.c.get("/api/state").json
+    assert d["me"]["upload"]["added"] == 3 and v.ok("upload/undo")["me"]["upload"] is None
