@@ -2,7 +2,7 @@
 import os, re, secrets, sqlite3, time
 from collections import Counter, defaultdict, deque
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
-from . import backup, calls, db, door, events, excel, flow, form, stages, mail, talk
+from . import backup, calls, db, door, events, excel, flow, form, insights, stages, mail, talk
 from .flow import Refused
 
 SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
@@ -49,10 +49,15 @@ def new_sample():
     raised = seed("C", "Plinth", d(-13), 12, True, status="raised", finished=d(-14), cert_no="AC-038", cert_file="sample", raised_at=d(-9))
     db.run("DELETE FROM history WHERE ws=?", ws)
     db.run("INSERT INTO delays(ws,stage_id,at,old,new,kind,words) VALUES(?,?,?,?,?,'drawings','Drawings came late from the architect')", ws, late, d(-9) + " 10:20", d(-8), d(-1))
-    for sid, steps in ((ready, ((-4, "11:00", "SiteYes", "ask", f"Reply by {db.nice(d(-3))}"), (-1, "17:40", "SiteYes", "finish", f"Finished {db.nice(d(-1))}"))),
-                       (raised, ((-16, "11:00", "SiteYes", "ask", f"Reply by {db.nice(d(-15))}"), (-13, "12:15", "SiteYes", "finish", f"Finished {db.nice(d(-14))}"), (-9, "10:05", "CRM team", "raise", ""))),
-                       (late, ((-9, "10:20", "SiteYes", "delay", f"New date {db.nice(d(-1))}"), (-1, "09:00", "SiteYes", "ask", f"Reply by {db.nice(d(0))}")))):
+    for sid, steps in ((ready, ((-1, "11:00", "SiteYes", "ask", f"Reply by {db.nice(d(0))}"), (-1, "17:40", "SiteYes", "finish", f"Finished {db.nice(d(-1))}"))),
+                       (raised, ((-14, "11:00", "SiteYes", "ask", f"Reply by {db.nice(d(-13))}"), (-13, "12:15", "SiteYes", "finish", f"Finished {db.nice(d(-14))}"), (-9, "10:05", "CRM team", "raise", ""))),
+                       (late, ((-9, "09:30", "SiteYes", "ask", f"Reply by {db.nice(d(-8))}"), (-9, "10:20", "SiteYes", "delay", f"New date {db.nice(d(-1))}"), (-1, "09:00", "SiteYes", "ask", f"Reply by {db.nice(d(0))}")))):
         for n, at, who, what, detail in steps: db.run("INSERT INTO history(ws,stage_id,at,who,action,detail) VALUES(?,?,?,?,?,?)", ws, sid, f"{d(n)} {at}", who, what, detail)
+    dev = flow.people(ws, "manager")[0]["id"]
+    for sid, lines in ((raised, ((-14, "11:00", 0, "Is Tower C, Plinth finished?", 0), (-14, "12:05", 1, "Finished today", 0), (-13, "11:50", 1, "", 4), (-13, "12:15", 1, "Certificate AC-038", 0))),
+                       (late, ((-9, "09:30", 0, "Is Tower E, 4th floor slab finished?", 0), (-9, "10:20", 1, f"Drawings came late from the architect. Slab by {db.nice(d(-1))}", 0))),
+                       (ready, ((-1, "11:00", 0, "Is Tower B, 7th floor slab finished?", 0), (-1, "14:20", 1, "Finished today", 0), (-1, "17:30", 1, "", 4), (-1, "17:40", 1, "Certificate AC-042", 0)))):
+        for n, at, mine, text, photos in lines: db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,at) VALUES(?,?,?,?,?,?,?)", ws, dev, sid, mine, text, photos, f"{d(n)} {at}")
     s = flow.stage(ws, late)
     talk.announce(s)
     db.run("INSERT INTO history(ws,stage_id,at,who,action,detail) VALUES(?,?,?,'SiteYes','no reply','No reply from Dev for 1 day')", ws, s["id"], db.stamp())
@@ -227,6 +232,11 @@ def create_app():
         try: flow.add_stage(g.ws["id"], tower, name, flow.past(b.get("plan"), "planned date").isoformat(), flats=flats, price=price, share=share, units=units)
         except sqlite3.IntegrityError: raise Refused("That stage is already on your list.")
         return state()
+
+    @app.get("/api/insights")
+    def insight():
+        if g.role not in ("crm", "sales"): raise Refused("Only the office team can see this.")
+        return jsonify(insights.report(g.ws["id"], 0 if request.args.get("days") == "0" else 30))
 
     @app.post("/api/stage/remove")
     def remove():
