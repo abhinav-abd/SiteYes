@@ -155,3 +155,7 @@ def test_the_upload_undo_stays_on_the_page(v):
     assert v.first["me"]["upload"] is None
     v.c.post("/api/upload", data={"sample": "1"}, headers={"X-SiteYes": "1"}); d = v.c.get("/api/state").json
     assert d["me"]["upload"]["added"] == 3 and v.ok("upload/undo")["me"]["upload"] is None
+
+def test_insights_for_the_office_only(v):
+    r = v.c.get("/api/insights?days=30").json; assert (r["asked"], r["answered"], r["managers"], r["photos"]) == (4, 3, 1, 8) and r["why"] == [{"kind": "drawings", "n": 1}]
+    assert len(r["latest"]) == 7 and r["latest"][0]["m"] == "Tower B, 7th floor slab" and v.c.get("/api/insights?days=junk").json["days"] == 30
