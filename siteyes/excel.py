@@ -2,7 +2,7 @@
 import csv, io, json, re, zipfile
 from datetime import date, datetime, timedelta
 from openpyxl import load_workbook
-from . import db, flow, stages
+from . import checks, db, flow, stages
 from .flow import Refused
 
 # price is what the flats cost in full. amount is the demand for that stage only
@@ -90,9 +90,11 @@ def add(ws, rows, top, at):
             skipped.append(f"Row {n}, {stage}: {stages.NO_SITE_WORK}"); continue
         if not tower or not stage:
             skipped.append(f"Row {n}: no {'stage' if tower else 'tower'}"); continue
+        try: tower, stage = checks.tower(tower), checks.stage(stage)
+        except Refused as no: skipped.append(f"Row {n}: {no}"); continue
         label, key, plan = f"Row {n}, Tower {tower}, {stage}", (tower.lower(), stage.lower()), day(cell(r, "date"))
         if not plan: skipped.append(f"{label}: {'date not understood' if text(cell(r, 'date')) else 'no planned date'}")
-        elif not 2000 <= plan.year <= 2100: skipped.append(f"{label}: check the year")
+        elif not checks.year_ok(plan): skipped.append(f"{label}: check the year")
         elif key in seen: skipped.append(f"{label}: listed twice")
         elif key in old and old[key]["status"] not in ("planned", "draft"): skipped.append(f"{label}: already in progress")
         elif key in old and old[key]["plan"] == plan.isoformat(): skipped.append(f"{label}: already here")

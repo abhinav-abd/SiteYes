@@ -3,7 +3,7 @@ After the call, someone from the CRM team types what was said, or sends a voice 
 import json, os, subprocess, sys, threading
 from pathlib import Path
 import requests
-from . import agent, db, events, flow, hear, mail, rules, talk
+from . import agent, checks, db, events, flow, hear, mail, rules, talk
 from .flow import Refused, act, title
 
 AUDIO = {"ogg", "oga", "mp3", "m4a", "mp4", "wav", "webm", "aac", "flac", "opus", "amr", "3gp"}
@@ -104,7 +104,7 @@ def undo(s, who):
 def log(s, who, words, voice=False):
     """Save the call, update the stage and tell the project manager what was noted. Returns (stage, summary)."""
     words = (words or "").strip()[:8000]
-    if not words: raise Refused("Type what was said on the call.")
+    if not checks.has_words(words): raise Refused("Type what was said on the call.")
     if s["status"] not in OPEN: raise Refused("This stage has already moved on.")
     c, by = understand(s, words)
     ws, sid, was, delay = s["ws"], s["id"], picture(s), (flow.last_delay(s["id"]) or {"id": 0})["id"]

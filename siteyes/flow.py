@@ -146,11 +146,8 @@ def log(ws, sid, who, action, detail=""):
     db.run("INSERT INTO history(ws,stage_id,at,who,action,detail) VALUES(?,?,?,?,?,?)", ws, sid, db.stamp(), who, action, detail[:300])
 
 def past(d, label="date"):
-    try:
-        found = date.fromisoformat(d or "")
-    except (TypeError, ValueError):
-        raise Refused(f"Give the {label} as a real date.")
-    return found
+    from . import checks       # checks needs Refused from here
+    return checks.day(d, label)
 
 def act(ws, sid, role, action, who=None, **data):
     """Do one action. role is 'siteyes' for the agent and the clock. Returns the stage after the change."""
@@ -202,7 +199,7 @@ def act(ws, sid, role, action, who=None, **data):
         detail = why
     elif action == "send_back":
         why = (data.get("why") or "").strip()[:200]
-        if not why:
+        if not re.search(r"\w", why):
             raise Refused("Give a reason.")
         new = {"status": "manager", "due": db.day(DAYS["manager"]), "quiet_since": db.stamp(), "done_on": None, "ask_key": None, "draft": None, "picked": None, "sent_back": why, "finished": None, "cert_no": None,
                "cert_file": None, "note": None, "round": s["round"] + 1}

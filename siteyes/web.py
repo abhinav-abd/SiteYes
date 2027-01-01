@@ -2,7 +2,7 @@
 import os, re, secrets, sqlite3, time
 from collections import Counter, defaultdict, deque
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
-from . import backup, calls, db, door, events, excel, flow, form, insights, stages, mail, talk
+from . import backup, calls, checks, db, door, events, excel, flow, form, insights, stages, mail, talk
 from .flow import Refused
 
 SAMPLE_PICS = [f"/static/sample/{n}.jpg" for n in ("slab", "joint", "props", "tower")]
@@ -194,7 +194,7 @@ def create_app():
     @app.post("/api/feedback")
     def feedback():
         text = str(g.body.get("text") or "").strip()[:500]
-        if not text: raise Refused("Type a few words first.")
+        if not checks.has_words(text): raise Refused("Type a few words first.")
         if too_many("feedback", 10, 3600): raise Refused("Thank you. We have your notes for now.")
         db.run("INSERT INTO feedback(ws,sample,at,role,text) VALUES(?,?,?,?,?)", g.ws["id"], g.ws["sample"], db.stamp(), g.role, text)
         events.track(g.ws["id"], "feedback_given")
@@ -202,8 +202,11 @@ def create_app():
 
     def worth(b):
         """Returns (price of all the flats, share, flats) from one flat's price, the flats sold and this stage's share."""
-        try: each, share, flats = float(b.get("each") or 0), float(b.get("share") or 0), int(b.get("flats") or 0)
-        except (TypeError, ValueError): raise Refused("Price, flats and share must be numbers.")
+        try:
+            each, share, flats = float(b.get("each") or 0), float(b.get("share") or 0), float(b.get("flats") or 0)
+            if not flats.is_integer(): raise Refused("The number of flats must be a whole number.")
+            flats = int(flats)
+        except (TypeError, ValueError, OverflowError): raise Refused("Price, flats and share must be numbers.")
         if not 0 <= each <= 1000 or not 0 <= flats <= 5000: raise Refused("Check the flat price and the number of flats.")
         if not 0 <= share <= 100: raise Refused("The share must be between 0 and 100%.")
         if (each or share) and not (each and share and flats): raise Refused("To work out the demand, give all three: flat price, flats sold and this stage's share.")
@@ -221,13 +224,11 @@ def create_app():
     def stage():
         if g.role != "crm": raise Refused("Only the CRM team can do that.")
         b = g.body
-        tower, name = str(b.get("tower") or "").strip()[:40], str(b.get("name") or "").strip()[:80]
-        if tower.lower().startswith("tower "): tower = tower[6:].strip()
-        if not tower or not name: raise Refused("Give the tower and the stage.")
+        tower, name = checks.tower(b.get("tower")), checks.stage(b.get("name"))
         if db.row("SELECT COUNT(*) n FROM stages WHERE ws=?", g.ws["id"])["n"] >= 500: raise Refused("This project already has 500 stages.")
         if not stages.on_site(name): raise Refused(f"{name}: {stages.NO_SITE_WORK}.")
         units = stages.flats(b.get("units"))
-        if b.get("units") and not units: raise Refused("Type at least two flat numbers, like 401-404, or leave it empty.")
+        if b.get("units") and (no := stages.wrong_flats(b.get("units"))): raise Refused(no)
         price, share, flats = worth({**b, "flats": len(units) or b.get("flats")})
         try: flow.add_stage(g.ws["id"], tower, name, flow.past(b.get("plan"), "planned date").isoformat(), flats=flats, price=price, share=share, units=units)
         except sqlite3.IntegrityError: raise Refused("That stage is already on your list.")
