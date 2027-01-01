@@ -42,6 +42,7 @@ Forgot a password? A CRM team member can make a new link on the People page. If 
 | `rules.py` | Reads replies without AI |
 | `talk.py` | What SiteYes says, reminders and alerts |
 | `calls.py` | Call notes and voice notes, turned into a summary |
+| `checks.py` | What people may type into each field |
 | `hear.py` | Voice notes to text, in its own process |
 | `mail.py` | Stage updates by email, in one fixed layout |
 | `telegram.py` | Telegram in and out |

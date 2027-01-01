@@ -22,6 +22,19 @@ def labels(name): return KINDS[kind(name)][2] if kind(name) else OTHER[1]
 
 NO_SITE_WORK = "no work on site to confirm, so your CRM handles it"
 
+def wrong_flats(text):
+    """What is wrong with typed flat numbers, or None. flats() skips what it cannot read, which is right for Excel but hides a typing mistake."""
+    bits, count = [b.strip() for b in re.split(r"[,;/&\n]|\band\b", str(text or "")) if b.strip()], 0
+    for bit in bits:
+        b = re.sub(r"^(flats?|units?|nos?\.?)\s*", "", bit, flags=re.I)
+        if m := re.fullmatch(r"([A-Za-z]?-?)(\d{1,5})\s*(?:-|to|–)\s*\1?(\d{1,5})", b):
+            if not int(m[2]) < int(m[3]): return f"Check {bit}. The smaller flat number comes first, like 401-404."
+            count += int(m[3]) - int(m[2]) + 1
+        elif re.fullmatch(r"(?=.*\d)[A-Za-z0-9-]{1,10}", b): count += 1
+        else: return f"Check {bit}. Flat numbers look like 401-404 or 401, 402."
+    if count > 60: return "That is more than 60 flats. Split them into two stages."
+    if len(flats(text)) < 2: return "Type at least two flat numbers, like 401-404, or leave it empty."
+
 def flats(text):
     """"401-404" or "401, 402 and 403" as a list. One bare number is a count, not a flat."""
     out = []

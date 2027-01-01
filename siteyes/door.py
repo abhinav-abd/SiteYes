@@ -4,7 +4,7 @@ from urllib.parse import quote
 from flask import abort, g, redirect, request, session, send_file
 from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
-from . import backup, db, events, flow, hear, mail
+from . import backup, checks, db, events, flow, hear, mail
 
 ROLES = {"manager": "Project manager", "crm": "CRM team", "sales": "Sales"}
 WEB_ROLES = ("crm", "sales")
@@ -19,6 +19,8 @@ button{font:750 18px Archivo,sans-serif;min-height:58px;padding:0 20px;border:0;
 li b{font-weight:700}li span{color:#55625b}.wa{display:inline-flex;align-items:center;min-height:44px;font-weight:650}.todo{background:#fff;border:1px solid var(--line);border-radius:4px;padding:14px 18px;margin:0 0 18px}.todo ol{margin:6px 0 0;padding-left:20px}.todo li{display:list-item;border:0;padding:4px 0}
 li form{display:flex;flex-wrap:wrap;gap:8px;margin:0}code{background:#fff;border:1px solid var(--line);border-radius:4px;padding:9px 11px;font-size:15px;overflow-wrap:anywhere;user-select:all}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 0;border-bottom:1px solid var(--line);font-weight:400}td{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}"""
+
+TEL = Markup('inputmode="tel" autocomplete="off" maxlength="17" pattern="{}" title="{}"').format(checks.PHONE, checks.PHONE_HELP)
 
 def mark(p):
     """Changes with the password, so a new password logs every other device out."""
@@ -36,16 +38,7 @@ def field(label, name, kind="text", value="", note="", **more):
     extra = Markup(" ").join(Markup('{}="{}"').format(k.replace("_", "-"), v) for k, v in more.items())
     return Markup('<label for="{n}">{l}{s}<input id="{n}" name="{n}" type="{k}" value="{v}" required {e}></label>').format(n=name, l=label, k=kind, v=value, e=extra, s=Markup("<small>{}</small>").format(note) if note else "")
 
-def phone(text):
-    text = re.sub(r"[^\d+ ]", "", text or "").strip()[:20]
-    return text if len(re.sub(r"\D", "", text)) >= 8 else ""
-
 def error(text): return Markup('<p class="err" role="alert">{}</p>').format(text) if text else ""
-
-def problem(password, email=""):
-    if len(password) < 10: return "Use at least 10 characters for the password."
-    if len(password) > 200: return "That password is too long."
-    if password.lower() in ("1234567890", "password123", "0123456789", email.lower()): return "Please choose a password that is harder to guess."
 
 def log_in(p):
     session.clear()
@@ -69,6 +62,7 @@ def todo(ws, me):
     out = [] if pms else [("Add your project manager", "/people#add")]
     out += [(f"Send {p['name']} the Telegram link", "/people") for p in pms if not p["chat_id"]]
     out += [(f"Add {p['name']}’s phone number, for when there is no reply", "/people") for p in pms if not p["phone"]]
+    out += [(f"Check {p['name']}’s phone number", "/people") for p in pms if p["phone"] and not checks.phone_ok(p["phone"])]
     if not me["chat_id"] and alerts_link(me): out.append(("Turn on your own alerts in Telegram, or you will miss it when someone should call", alerts_link(me)))
     return out
 
@@ -81,7 +75,7 @@ def mail_part():
         last = db.row("SELECT * FROM outbox WHERE ws=? AND (sent_at IS NOT NULL OR error IS NOT NULL) ORDER BY id DESC LIMIT 1", w["id"])
         out += Markup("<p>On for <b>{}</b>.{}</p>").format(w["crm_email"], "" if not last else f" Last sent {db.nice(last['sent_at'])}, {last['sent_at'][11:]}." if last["sent_at"] else f" The last email was not sent. {last['error']}")
         out += act("mail_test", "Send a test email", quiet=False) + act("mail_off", "Turn off")
-    if w["mail_new"]: return out + Markup("<p>We sent a 6 digit code to <b>{}</b>.</p>").format(w["mail_new"]) + act("mail_code", "Turn on email updates", field("Code", "code", inputmode="numeric", maxlength=6), False) + act("mail_stop", "Use another address")
+    if w["mail_new"]: return out + Markup("<p>We sent a 6 digit code to <b>{}</b>.</p>").format(w["mail_new"]) + act("mail_code", "Turn on email updates", field("Code", "code", inputmode="numeric", maxlength=6, pattern="[0-9]{6}", title="The 6 digits from the email"), False) + act("mail_stop", "Use another address")
     return out + act("mail_new", "Send me a code", field("Change the email address" if w["crm_email"] else "CRM team’s email address", "address", "email", maxlength=120), bool(w["crm_email"]))
 
 def mail_change(what, f, too_many):
@@ -89,8 +83,8 @@ def mail_change(what, f, too_many):
     ws = g.ws["id"]
     if what in ("mail_new", "mail_test") and too_many("mail", 6, 3600): return "Too many emails this hour. Please try later.", ""
     if what == "mail_new":
-        to = f("address").lower()
-        if not re.fullmatch(r"[^@\s<>,;\"]+@[^@\s<>,;\"]+\.[a-z]{2,}", to): return "Check the email address.", ""
+        try: to = checks.email(f("address"))
+        except flow.Refused as no: return str(no), ""
         return mail.send_code(ws, to), "Code sent. Check the inbox and the spam folder."
     if what == "mail_code":
         if too_many("mailcode", 8, 900): return "Too many tries. Please wait 15 minutes.", ""
@@ -137,20 +131,19 @@ def add_pages(app, enter, too_many):
     def signup():
         wrong = ""
         if posted():
-            email, pw = f("email").lower(), request.form.get("password", "")
-            if too_many("signup", 60, 3600): wrong = "Too many sign-ups from this network. Please try again in an hour."
-            elif not f("name") or not f("project"): wrong = "Give your name and the project's name."
-            elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 200: wrong = "Check the email address."
-            elif wrong := problem(pw, email): pass
-            elif db.row("SELECT 1 FROM people WHERE email=?", email): wrong = "That email already has an account. Log in instead."
-            else:
-                ws = flow.new_workspace(f("project")[:80])
-                _, pid = db.run("INSERT INTO people(ws,name,role,email,pw) VALUES(?,?,'crm',?,?)", ws, f("name")[:60], email, generate_password_hash(pw))
+            try:
+                if too_many("signup", 60, 3600): raise flow.Refused("Too many sign-ups from this network. Please try again in an hour.")
+                name, project, email = checks.person(f("name")), checks.project(f("project")), checks.email(f("email"))
+                pw = checks.password(request.form.get("password", ""), email)
+                if db.row("SELECT 1 FROM people WHERE email=?", email): raise flow.Refused("That email already has an account. Log in instead.")
+                ws = flow.new_workspace(project)
+                _, pid = db.run("INSERT INTO people(ws,name,role,email,pw) VALUES(?,?,'crm',?,?)", ws, name, email, generate_password_hash(pw))
                 log_in(db.row("SELECT * FROM people WHERE id=?", pid))
                 return redirect("/people")
+            except flow.Refused as no: wrong = str(no)
         return page("Sign up", Markup('<h1>Use SiteYes on your project</h1><p>You will be the CRM team for this project. Next, you add your project manager.</p>{}<form method="post">{}{}{}{}{}<button>Create project</button></form><p><a href="/login">I have an account</a></p><p>By signing up you agree to how we <a href="/privacy">keep your data</a>.</p>').format(
-            error(wrong), token(), field("Your name", "name", value=f("name"), maxlength=60, autocomplete="name"), field("Project name", "project", value=f("project"), maxlength=80),
-            field("Work email", "email", "email", f("email"), autocomplete="email"), field("Password", "password", "password", note="At least 10 characters", minlength=10, autocomplete="new-password")), 400 if wrong else 200)
+            error(wrong), token(), field("Your name", "name", value=f("name"), minlength=2, maxlength=60, autocomplete="name"), field("Project name", "project", value=f("project"), minlength=2, maxlength=80),
+            field("Work email", "email", "email", f("email"), maxlength=200, autocomplete="email"), field("Password", "password", "password", note="At least 10 characters", minlength=10, maxlength=200, autocomplete="new-password")), 400 if wrong else 200)
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
@@ -179,33 +172,38 @@ def add_pages(app, enter, too_many):
         if not p: return page("Link used", "<h1>This link has been used</h1><p>Ask the person who sent it for a new one.</p>", 404)
         wrong = ""
         if posted():
-            email, pw = f("email").lower(), request.form.get("password", "")
-            taken = db.row("SELECT id FROM people WHERE email=?", email)
-            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 200: wrong = "Check the email address."
-            elif wrong := problem(pw, email): pass
-            elif taken and taken["id"] != p["id"]: wrong = "That email already has an account."
-            else:
+            try:
+                email = checks.email(f("email")); pw = checks.password(request.form.get("password", ""), email)
+                taken = db.row("SELECT id FROM people WHERE email=?", email)
+                if taken and taken["id"] != p["id"]: raise flow.Refused("That email already has an account.")
                 if not db.run("UPDATE people SET email=?, pw=?, code=NULL WHERE id=? AND code=?", email, generate_password_hash(pw), p["id"], code)[0]: return redirect("/login")
                 log_in(db.row("SELECT * FROM people WHERE id=?", p["id"]))
                 return redirect("/app")
+            except flow.Refused as no: wrong = str(no)
         work = db.row("SELECT name FROM workspaces WHERE id=?", p["ws"])["name"]
         return page("Join", Markup('<h1>Join {}</h1><p>Hi {}. You will see it as {}.</p>{}<form method="post">{}{}{}<button>Join</button></form>').format(work, p["name"], ROLES[p["role"]], error(wrong), token(),
-            field("Work email", "email", "email", f("email") or p["email"] or "", autocomplete="email"), field("Choose a password", "password", "password", note="At least 10 characters", minlength=10, autocomplete="new-password")), 400 if wrong else 200)
+            field("Work email", "email", "email", f("email") or p["email"] or "", maxlength=200, autocomplete="email"), field("Choose a password", "password", "password", note="At least 10 characters", minlength=10, maxlength=200, autocomplete="new-password")), 400 if wrong else 200)
 
     @app.route("/people", methods=["GET", "POST"])
     def people():
         if (stop := need("crm")): return stop
-        ws, wrong = g.ws["id"], ""
+        ws, wrong, fix = g.ws["id"], "", None       # fix is the person whose phone number was wrong
         if posted():
             what, p = f("what"), db.row("SELECT * FROM people WHERE id=? AND ws=?", f("id"), ws) if f("id").isdigit() else None
             if what == "add":
-                if not f("name") or f("role") not in ROLES: wrong = "Give a name and a role."
-                elif f("role") == "manager" and not phone(f("phone")): wrong = "Give the project manager's phone number, so someone can call when there is no reply."
-                elif db.row("SELECT COUNT(*) n FROM people WHERE ws=?", ws)["n"] >= 100: wrong = "This project already has 100 people."
-                else: flow.add_person(ws, f("name")[:60], f("role"), re.sub(r"^tower\s+", "", f("tower"), flags=re.I)[:40] if f("role") == "manager" else "", phone(f("phone")))
+                try:
+                    name, role = checks.person(f("name")), f("role")
+                    if role not in ROLES: raise flow.Refused("Choose a role.")
+                    tower = checks.tower(f("tower")) if role == "manager" and f("tower") else ""
+                    if role == "manager" and not f("phone"): raise flow.Refused("Give the project manager's phone number, so someone can call when there is no reply.")
+                    number = checks.phone(f("phone")) if f("phone") else ""
+                    if db.row("SELECT 1 FROM people WHERE ws=? AND role=? AND lower(name)=lower(?) AND lower(tower)=lower(?) AND phone=?", ws, role, name, tower, number): raise flow.Refused(f"{name} is already on this project.")
+                    if db.row("SELECT COUNT(*) n FROM people WHERE ws=?", ws)["n"] >= 100: raise flow.Refused("This project already has 100 people.")
+                    flow.add_person(ws, name, role, tower, number)
+                except flow.Refused as no: wrong = str(no)
             elif p and what == "phone":
-                if phone(f("phone")): db.run("UPDATE people SET phone=? WHERE id=?", phone(f("phone")), p["id"])
-                else: wrong = "Check the phone number."
+                try: db.run("UPDATE people SET phone=? WHERE id=?", checks.phone(f("phone")), p["id"])
+                except flow.Refused as no: wrong, fix = str(no), p["id"]
             elif p and what == "link" and p["id"] != g.person["id"]:       # the old device or password stops working
                 db.run("UPDATE people SET code=?, tgcode=NULL, chat_id=NULL, pw=NULL, step=NULL WHERE id=?", secrets.token_urlsafe(12), p["id"])
             elif p and what == "remove" and p["id"] != g.person["id"]:
@@ -218,16 +216,18 @@ def add_pages(app, enter, too_many):
             if p["code"] and not invite(p): how = Markup("<span>The Telegram link is not ready yet. Open this page again in a minute.</span>")
             elif p["code"]: how = Markup('<span>Send this link to {} only. It works once.</span><code>{}</code><a class="wa" href="https://wa.me/?text={}" target="_blank" rel="noopener">Share on WhatsApp</a>').format(p["name"], invite(p), quote(f"Hi {p['name']}, please open this link to {'get SiteYes messages in Telegram' if p['role'] == 'manager' else 'join SiteYes'} for {g.ws['name']}: {invite(p)}"))
             else: how = Markup("<span>{}</span>").format("Joined on Telegram" if p["chat_id"] else p["email"] or "")
-            if p["role"] == "manager" and not p["phone"]:
-                how += Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}"><label for="ph{i}">Phone<input id="ph{i}" name="phone" type="tel" maxlength="20" required></label><button class="quiet" name="what" value="phone">Save phone</button></form>').format(t=token(), i=p["id"])
+            if p["role"] == "manager" and not checks.phone_ok(p["phone"]):
+                how += Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}"><label for="ph{i}">{l}<input id="ph{i}" name="phone" type="tel" {a} value="{v}" required></label><button class="quiet" name="what" value="phone">Save phone</button></form>{e}').format(
+                    t=token(), i=p["id"], l="This phone number looks wrong. Type it again" if p["phone"] else "Phone", a=TEL, v=f("phone") if fix == p["id"] else "", e=error(wrong) if fix == p["id"] else "")
             tools = "" if p["id"] == g.person["id"] else Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}">{l}<button class="quiet" name="what" value="remove">Remove</button></form>').format(
                 t=token(), i=p["id"], l="" if p["code"] else Markup('<button class="quiet" name="what" value="link">New link</button>'))
             rows += Markup("<li><b>{}</b><span>{}</span>{}{}</li>").format(p["name"], role, how, tools)
         still = todo(ws, g.person)
         left = Markup('<div class="todo"><b>Still to do</b><ol>{}</ol></div>').format(Markup("").join(Markup('<li>{}</li>').format(t if u.startswith("/") else Markup('<a href="{}">{}</a>').format(u, t)) for t, u in still)) if still else Markup("<p><b>Setup is done.</b></p>")
-        options = Markup("").join(Markup('<option value="{}">{}</option>').format(k, v) for k, v in ROLES.items())
-        return page("People", Markup('<h1>People on {}</h1>{}<p>SiteYes asks the project manager on Telegram. The CRM team and Sales use this website.</p><ul>{}</ul><h2 id="add">Add a person</h2>{}<form method="post">{}<input type="hidden" name="what" value="add">{}<label for="role">Role<select id="role" name="role">{}</select></label><label for="tower">Tower<small>Only if this project manager handles one tower. Leave empty for all.</small><input id="tower" name="tower" maxlength="40"></label><label for="phone">Project manager’s phone<small>Needed for a project manager. Shown when there is no reply and someone should call.</small><input id="phone" name="phone" type="tel" maxlength="20"></label><button>Add person</button></form><p><a href="/app">Go to your stages</a></p>').format(
-            g.ws["name"], left, rows, error(wrong), token(), field("Name", "name", maxlength=60), options), 400 if wrong else 200)
+        kept = lambda name: f(name) if wrong and not fix else ""       # what was typed stays when something needs fixing
+        options = Markup("").join(Markup('<option value="{}"{}>{}</option>').format(k, Markup(" selected") if k == kept("role") else "", v) for k, v in ROLES.items())
+        return page("People", Markup('<h1>People on {}</h1>{}<p>SiteYes asks the project manager on Telegram. The CRM team and Sales use this website.</p><ul>{}</ul><h2 id="add">Add a person</h2>{}<form method="post" action="/people#add">{}<input type="hidden" name="what" value="add">{}<label for="role">Role<select id="role" name="role">{}</select></label><label for="tower">Tower<small>Only if this project manager handles one tower. Leave empty for all.</small><input id="tower" name="tower" maxlength="40" placeholder="B" value="{}"></label><label for="phone">Project manager’s phone<small>A 10 digit mobile number. Shown when there is no reply and someone should call.</small><input id="phone" name="phone" type="tel" {} placeholder="98200 11111" value="{}"></label><button>Add person</button></form><p><a href="/app">Go to your stages</a></p>').format(
+            g.ws["name"], left, rows, error(wrong) if not fix else "", token(), field("Name", "name", value=kept("name"), minlength=2, maxlength=60), options, kept("tower"), TEL, kept("phone")), 400 if wrong else 200)
 
     @app.route("/account", methods=["GET", "POST"])
     def account():
@@ -247,10 +247,11 @@ def add_pages(app, enter, too_many):
             elif too_many("account", 10, 900): wrong = "Too many tries. Please wait 15 minutes."
             elif not check_password_hash(g.person["pw"], request.form.get("password", "")): wrong = "That is not your current password."
             elif f("what") == "password":
-                if not (wrong := problem(request.form.get("new", ""), g.person["email"])):
-                    db.run("UPDATE people SET pw=? WHERE id=?", generate_password_hash(request.form["new"]), g.person["id"])
+                try:
+                    db.run("UPDATE people SET pw=? WHERE id=?", generate_password_hash(checks.password(request.form.get("new", ""), g.person["email"])), g.person["id"])
                     log_in(db.row("SELECT * FROM people WHERE id=?", g.person["id"]))
                     return redirect("/app")
+                except flow.Refused as no: wrong = str(no)
             elif f("what") == "delete" and g.role == "crm":
                 flow.delete_workspace(g.ws["id"])
                 session.clear()
