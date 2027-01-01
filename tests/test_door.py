@@ -25,7 +25,7 @@ def asha(app):
 
 def test_every_page_needs_a_login_except_the_public_ones(app):
     app_rules = {r.rule for r in app.url_map.iter_rules()}
-    public = {"/", "/app", "/signup", "/login", "/logout", "/join/<code>", "/privacy", "/admin", "/healthz", "/static/<path:filename>", "/api/sample"}
+    public = {"/", "/app", "/sample", "/signup", "/login", "/logout", "/join/<code>", "/privacy", "/admin", "/healthz", "/static/<path:filename>", "/api/sample"}
     c = app.test_client()
     for rule in app_rules - public:
         path = re.sub(r"<[^>]+>", "1", rule)
@@ -136,3 +136,13 @@ def test_daily_copies_are_kept_for_a_week(ws):
     for n in range(10): (folder / f"2020-01-{n + 10}.db").write_text("x")
     backup.daily(); backup.daily()
     assert len(list(folder.glob("*.db"))) == 7 and (folder / f"{db.today()}.db").exists()
+
+def test_a_visitor_sees_the_home_page_before_anything_else(app, asha):
+    c = app.test_client(); home = c.get("/").text
+    assert c.get("/app").location == "/" and c.get("/app?stage=5").location == "/login"
+    assert 'href="/signup">Start your project' in home and 'href="/sample">Try a sample' in home and 'href="/login">Log in' in home
+    assert c.get("/sample").status_code == 200 and c.post("/api/sample", json={}, headers={"X-SiteYes": "1"}).status_code == 200
+    assert c.get("/app").location == "/" and c.get("/api/state").json["me"]["sample"], "the sample stays at its own address"
+    mine = asha.c.get("/"); assert "Open your project" in mine.text and "/signup" not in mine.text and "Log in" not in mine.text and mine.headers["Cache-Control"] == "no-store"
+    assert asha.c.get("/app").status_code == 200 and asha.c.get("/sample").location == "/app"
+    db.run("UPDATE people SET pw='changed' WHERE email='asha@example.com'"); assert asha.c.get("/app").location == "/login" and "Log in" in asha.c.get("/").text
