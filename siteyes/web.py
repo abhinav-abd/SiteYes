@@ -1,6 +1,7 @@
 """The website, the app page and its API. Every API call works inside one workspace, taken from the signed cookie."""
 import os, re, secrets, sqlite3, time
 from collections import Counter, defaultdict, deque
+from pathlib import Path
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
 from . import backup, calls, checks, db, door, events, excel, flow, form, insights, stages, mail, talk
 from .flow import Refused
@@ -133,17 +134,31 @@ def create_app():
         r.headers.update({"X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY",
                           "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
         if app.config["SESSION_COOKIE_SECURE"]: r.headers["Strict-Transport-Security"] = "max-age=31536000"
-        if not request.path.startswith("/static") and request.path not in ("/", "/healthz") or request.path.startswith(("/api/", "/app", "/photo", "/cert")): r.headers["Cache-Control"] = "no-store"
+        if not request.path.startswith("/static") and request.path != "/healthz" or request.path.startswith(("/api/", "/app", "/photo", "/cert")): r.headers["Cache-Control"] = "no-store"
         return r
 
     @app.errorhandler(Refused)
     def refused(e): return jsonify(error=str(e)), 409
 
+    def mine(): return bool(enter() and not g.ws["sample"])
+
     @app.get("/")
-    def site(): return send_from_directory(app.static_folder, "site.html")
+    def site():
+        """The home page. Someone who is logged in gets a way back to their project instead of Sign up and Log in."""
+        text = (Path(app.static_folder) / "site.html").read_text("utf-8")
+        if mine():
+            text = re.sub("<!--in-->.*?<!--/in-->", '<a href="/app">Open your project</a>', text)
+            text = re.sub("<!--start-->.*?<!--/start-->", '<a class="btn main" href="/app">Open your project</a>', text)
+        return text
 
     @app.get("/app")
-    def page(): return send_from_directory(app.static_folder, "app.html")
+    def page():
+        """The real project. A visitor sees the home page first, and a link from an email asks for a login."""
+        if mine(): return send_from_directory(app.static_folder, "app.html")
+        return redirect("/login" if session.get("uid") or request.args.get("stage") else "/")
+
+    @app.get("/sample")
+    def sample_page(): return redirect("/app") if mine() else send_from_directory(app.static_folder, "app.html")
 
     @app.get("/healthz")
     def health():
