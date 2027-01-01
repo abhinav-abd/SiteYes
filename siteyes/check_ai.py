@@ -54,7 +54,7 @@ if __name__ == "__main__":
     if what == "rules":
         for k in ("ANTHROPIC_API_KEY", "GROQ_API_KEY"): os.environ.pop(k, None)
     elif what.startswith("groq:"):
-        os.environ.pop("ANTHROPIC_API_KEY", None); os.environ["GROQ_MODELS"] = what[5:]; patient = 20; label += " " + what[5:]
+        os.environ.pop("ANTHROPIC_API_KEY", None); os.environ["GROQ_MODELS"] = what[5:]; patient = 20; llm.explain = True; label += " " + what[5:]
     if what != "rules" and not llm.ready(): sys.exit("Set ANTHROPIC_API_KEY, or GROQ_API_KEY and GROQ_MODELS, first.")
     show = lambda found: [print(f"{label} WRONG: {text!r}, {photos} photos: wanted {action} {want or ''}, got {got.get('action')} {got.get('date') or ''} {got.get('question') or ''}", flush=True) for text, photos, action, want, got in found]
     wrong = score(ask); show(wrong)

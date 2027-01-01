@@ -21,6 +21,8 @@ The project manager is the only contact on site. Read his latest reply and the h
 Rules:
 - Replies are short, in English, Hindi or Marathi, often mixed. "kal" means yesterday with finished work ("kal cast hua") and tomorrow with future work ("kal tak ho jayega").
 - "1 week delay" means a new date one week after the planned date, or after today if the planned date has passed.
+- Time still needed is counted from today, not from the planned date: "3 more days", "do din lagenge" and "next week" (7 days) start today. So do "tomorrow", "udya" and "parso tak".
+- "Will finish tomorrow" or "kal tak ho jayega" is a new date, so use move_date. Ask for photos only after he says the work is finished.
 - date is always the day the work finishes, never the day it starts, resumes or material arrives. "Resume on 5 Jan and finish by 7 Jan" is 7 Jan. If he only says when work resumes, ask when it will finish.
 - Never guess a date. "Finished" without a date: ask for the date. Work left to do, even a little, means it is not finished.
 - ready needs {flow.PHOTOS_NEEDED} photos and, when certificate_needed is true, the architect's certificate. If something is missing, ask for one thing at a time: the finish date, then the photos, then the certificate.

@@ -19,15 +19,24 @@ def groq(monkeypatch):
     yield answer
     llm.resting.clear()
 
-def said(args): return {"choices": [{"message": {"tool_calls": [{"function": {"name": "next_step", "arguments": args if isinstance(args, str) else json.dumps(args)}}]}}]}
+def said(args): return {"choices": [{"message": {"content": args if isinstance(args, str) else json.dumps(args)}}]}
 MOVE = lambda: {"action": "move_date", "date": db.day(7), "why": "labour", "reason": "Labour is short."}
 
 def test_groq_chooses_the_next_step(groq, pm, ws, sid):
     sent = groq(MOVE()); go(pm, ws, sid, "labour kam hai, 1 hafta lagega")
     url, headers, body = sent[0]
     assert url.endswith("/chat/completions") and headers == {"Authorization": "Bearer gsk_test"} and body["model"] == "openai/big" and body["messages"][0]["role"] == "system"
-    assert body["tool_choice"]["function"]["name"] == "next_step" and body["tools"][0]["function"]["parameters"]["required"] == ["action", "reason"]
+    shape = body["response_format"]["json_schema"]; fields = shape["schema"]["properties"]
+    assert shape["strict"] and shape["schema"]["required"] == list(fields) and fields["date"]["type"] == ["string", "null"] and fields["reason"]["type"] == "string"
     assert flow.stage(ws, sid)["plan"] == db.day(7) and db.row("SELECT props FROM events WHERE name='agent_action'")["props"].count('"ai"')
+
+def test_blank_fields_may_come_back_as_null(groq, pm, ws, sid):
+    groq({"action": "ask", "date": None, "restart": None, "why": None, "question": "Kab tak hoga?", "reason": "No date."})
+    assert agent.decide(pm, flow.stage(ws, sid), "thoda baki hai")["question"] == "Kab tak hoga?"
+
+def test_a_refusal_is_logged_without_what_the_person_wrote(monkeypatch):
+    r = requests.Response(); r.status_code = 400; r._content = b'{"error": {"message": "private words", "code": "json_validate_failed"}}'
+    assert llm.why(r) == [400, "json_validate_failed", ""]; monkeypatch.setattr(llm, "explain", True); assert "private words" in llm.why(r)
 
 def test_the_next_model_takes_over_when_one_is_used_up_or_broken(groq, pm, ws, sid):
     for first in ((429, None), (400, None), (500, None), requests.ConnectTimeout(), "not json", "[]"):
