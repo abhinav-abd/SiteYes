@@ -101,7 +101,7 @@ def start(chat, code):
     p = db.row("SELECT * FROM people WHERE id=?", p["id"])
     work = db.row("SELECT name FROM workspaces WHERE id=?", p["ws"])["name"]
     if p["role"] != "manager": return talk.tell(p, f"Hi {p['name']}. You will get {work} alerts here. When I ask you to call the project manager, reply with a voice note or a short text and I will log the call.")
-    talk.tell(p, f"Hi {p['name']}. You are the contact for {work} on SiteYes. I will ask you here when a floor is due. You can also tell me about a delay at any time, like: 1 week delay.{' You can type or send a voice note in Hindi, Marathi or English.' if calls.can_hear() else ''}\nNot you? Tell your CRM team.")
+    talk.tell(p, f"Hi {p['name']}. You are the contact for {work} on SiteYes. I will ask you here when a stage is due. You can also tell me about a delay at any time, like: 1 week delay.{' You can type or send a voice note in Hindi, Marathi or English.' if calls.can_hear() else ''}\nNot you? Tell your CRM team.")
     for q, s in stages([p], "manager", "status='manager'"):
         if talk.contact(s)["id"] == p["id"]:
             db.run("UPDATE stages SET question=NULL WHERE id=? AND question LIKE 'Not delivered%'", s["id"])

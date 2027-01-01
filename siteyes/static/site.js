@@ -48,6 +48,12 @@ $('pics').innerHTML = [
   sky + '<path d="M14 14L32 8V50H14Z" fill="#8d8b83"/><path d="M32 8L48 15V50H32Z" fill="#d3d1c8"/><path d="M14 22L32 17 48 23M14 31L32 27 48 32M14 40L32 38 48 41" stroke="#43534b" stroke-width="2.4" fill="none"/>'
 ].map((x, i) => `<svg viewBox="0 0 60 50" role="img" aria-label="${['Slab from above', 'Column steel', 'Supports below', 'Tower from outside'][i]}">${x}</svg>`).join('');
 
+// ---- the story: each chat appears as it is reached. Without this script it is simply there ----
+if ('IntersectionObserver' in window) {
+  const seen = new IntersectionObserver((all) => all.forEach((x) => { if (x.isIntersecting) { x.target.classList.remove('off'); seen.unobserve(x.target); } }), { rootMargin: '0px 0px -18% 0px' });
+  document.querySelectorAll('.how .chat').forEach((x) => { if (x.getBoundingClientRect().top > innerHeight) { x.classList.add('off'); seen.observe(x); } });
+}
+
 // ---- a floor hangs from the crane, and scrolling lowers it into place ----
 const HANG = 92, ease = (t) => t * t * (3 - 2 * t);
 const corners = [[0, 0], [W, 0], [W, D], [0, D]].map(([a, b]) => P(a, b, (START + 1) * H).split(',').map(Number)), lift = H * S * .97, under = $('d' + (START - 1));
