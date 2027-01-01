@@ -5,7 +5,7 @@ import json, os, re
 from collections import Counter
 from datetime import date
 import requests
-from . import db, events, flow, rules, talk
+from . import db, events, flow, llm, rules, talk
 
 ACTIONS = {
     "ask": "Ask the project manager for what is missing. Needs question. If he said the work is finished and gave the date, also put it in date.",
@@ -35,14 +35,8 @@ used = Counter()    # AI calls per day, to cap the bill
 class Unusable(Exception): pass
 
 def call(messages, system=None, tool=None):
-    """One request to Claude. Tests replace this."""
-    system, tool = system or SYSTEM, tool or TOOL
-    r = requests.post(os.environ.get("ANTHROPIC_API", "https://api.anthropic.com") + "/v1/messages", timeout=25,
-                      headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
-                      json={"model": os.environ.get("MODEL", "claude-haiku-5-5"), "max_tokens": 500, "system": system, "tools": [tool],
-                            "tool_choice": {"type": "tool", "name": tool["name"]}, "messages": messages})
-    r.raise_for_status()
-    return next(b["input"] for b in r.json()["content"] if b.get("type") == "tool_use")
+    """One request to the AI. Tests replace this."""
+    return llm.call(messages, system or SYSTEM, tool or TOOL)
 
 def day_ahead(text):
     try: d = date.fromisoformat(text)
@@ -73,9 +67,9 @@ def check(choice, photos, cert, said, done=None):
 
 def allowed(ws):
     """Keep a public sample link from running up a bill."""
-    if not os.environ.get("ANTHROPIC_API_KEY"): return False
+    if not llm.ready(): return False
     w, day = db.row("SELECT sample, ai_calls FROM workspaces WHERE id=?", ws), db.today().isoformat()
-    if w["ai_calls"] >= int(os.environ.get("AI_PER_SAMPLE", "40") if w["sample"] else os.environ.get("AI_PER_WORKSPACE", "5000")): return False
+    if w["ai_calls"] >= int(os.environ.get("AI_PER_SAMPLE", "10" if llm.free() else "40") if w["sample"] else os.environ.get("AI_PER_WORKSPACE", "5000")): return False
     if used[day] >= int(os.environ.get("AI_PER_DAY", "1500")): return False
     used[day] += 1
     db.run("UPDATE workspaces SET ai_calls=ai_calls+1 WHERE id=?", ws)
@@ -107,6 +101,7 @@ def decide(p, s, latest=""):
             try:
                 choice = check(call(messages), photos, cert, said, done)
                 break
+            except llm.Busy: break
             except (Unusable, requests.RequestException, StopIteration, KeyError, ValueError) as e:
                 why = str(e) if isinstance(e, Unusable) else type(e).__name__
                 flow.log(s["ws"], s["id"], "SiteYes", "agent refused" if isinstance(e, Unusable) else "agent failed", why)
