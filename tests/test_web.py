@@ -20,7 +20,7 @@ def v(app):
 
 def test_pages_open(app):
     c = app.test_client()
-    for path, words in (("/", b"Now ask for the money"), ("/sample", b"/static/app.js"), ("/healthz", b"ok"), ("/static/app.js", b"use strict")):
+    for path, words in (("/", b"Now ask for the money"), ("/sample", b"/static/app.js?v="), ("/healthz", b"ok"), ("/static/app.js", b"use strict")):
         r = c.get(path); assert r.status_code == 200 and words in r.data
     assert "default-src 'self'" in c.get("/").headers["Content-Security-Policy"]
 
@@ -159,3 +159,12 @@ def test_the_upload_undo_stays_on_the_page(v):
 def test_insights_for_the_office_only(v):
     r = v.c.get("/api/insights?days=30").json; assert (r["asked"], r["answered"], r["managers"], r["photos"]) == (4, 3, 1, 8) and r["why"] == [{"kind": "drawings", "n": 1}]
     assert len(r["latest"]) == 7 and r["latest"][0]["m"] == "Tower B, 7th floor slab" and v.c.get("/api/insights?days=junk").json["days"] == 30
+
+def test_a_page_never_runs_an_old_script(tmp_path):
+    import hashlib, re
+    from pathlib import Path
+    from siteyes import web
+    c = web.create_app().test_client()
+    for page, name in (("/", "site.js"), ("/sample", "app.js")):
+        now = hashlib.sha256((Path(web.__file__).parent / "static" / name).read_bytes()).hexdigest()[:10]
+        link = re.search(rf"/static/{name}\?v=\w+", c.get(page).text)[0]; assert link.endswith(now) and c.get(link).status_code == 200

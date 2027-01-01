@@ -1,5 +1,5 @@
 """The website, the app page and its API. Every API call works inside one workspace, taken from the signed cookie."""
-import os, re, secrets, sqlite3, time
+import hashlib, os, re, secrets, sqlite3, time
 from collections import Counter, defaultdict, deque
 from pathlib import Path
 from flask import Flask, abort, g, jsonify, redirect, request, send_from_directory, session
@@ -140,25 +140,31 @@ def create_app():
     @app.errorhandler(Refused)
     def refused(e): return jsonify(error=str(e)), 409
 
+    def html(name):
+        """The page, asking for its script by version. Scripts are kept for an hour, and an old one must never run on a new page."""
+        here = Path(app.static_folder)
+        return re.sub(r"/static/(\w+\.(?:js|css))", lambda m: f"{m[0]}?v={hashlib.sha256((here / m[1]).read_bytes()).hexdigest()[:10]}", (here / f"{name}.html").read_text("utf-8"))
+
     def mine(): return bool(enter() and not g.ws["sample"])
 
     @app.get("/")
     def site():
         """The home page. Someone who is logged in gets a way back to their project instead of Sign up and Log in."""
-        text = (Path(app.static_folder) / "site.html").read_text("utf-8")
+        text = html("site")
         if mine():
-            text = re.sub("<!--in-->.*?<!--/in-->", '<a href="/app">Your project</a>', text)
+            text = re.sub("<!--try-->.*?<!--/try-->", "", text)
+            text = re.sub("<!--in-->.*?<!--/in-->", '<a class="enter" href="/app">Your project</a>', text)
             text = re.sub("<!--start-->.*?<!--/start-->", '<a class="btn main" href="/app">Open your project</a>', text)
         return text
 
     @app.get("/app")
     def page():
         """The real project. A visitor sees the home page first, and a link from an email asks for a login."""
-        if mine(): return send_from_directory(app.static_folder, "app.html")
+        if mine(): return html("app")
         return redirect("/login" if session.get("uid") or request.args.get("stage") else "/")
 
     @app.get("/sample")
-    def sample_page(): return redirect("/app") if mine() else send_from_directory(app.static_folder, "app.html")
+    def sample_page(): return redirect("/app") if mine() else html("app")
 
     @app.get("/healthz")
     def health():
