@@ -25,3 +25,9 @@ document.querySelectorAll('.tel').forEach((box) => {
   code.addEventListener('blur', () => { if (!code.value.replace(/\D/g, '')) code.value = '+91'; fix(); });
   if (num.value) fix();
 });
+// only a project manager has a tower and a phone here
+const role = document.getElementById('role');
+if (role) {
+  const show = () => document.querySelectorAll('[data-pm]').forEach((x) => { x.hidden = role.value !== 'manager'; if (x.hidden) x.querySelectorAll('#tower,#phone').forEach((i) => { i.value = ''; i.setCustomValidity(''); }); });
+  role.addEventListener('change', show); show();
+}

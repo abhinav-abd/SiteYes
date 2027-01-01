@@ -146,3 +146,13 @@ def test_a_visitor_sees_the_home_page_before_anything_else(app, asha):
     mine = asha.c.get("/"); assert "Open your project" in mine.text and "/signup" not in mine.text and "Log in" not in mine.text and mine.headers["Cache-Control"] == "no-store"
     assert asha.c.get("/app").status_code == 200 and asha.c.get("/sample").location == "/app"
     db.run("UPDATE people SET pw='changed' WHERE email='asha@example.com'"); assert asha.c.get("/app").location == "/login" and "Log in" in asha.c.get("/").text
+
+def test_account_shows_one_line_per_setting_and_opens_the_one_in_use(asha):
+    page = asha.c.get("/account").text; assert page.count('class="sec"') >= 3 and 'name="sec" open' not in page and "Wait for it before a demand" in page
+    page = asha.form("/account", what="password", password="wrong", new="another horse 9").text
+    part = page[page.index('name="sec" open'):]; assert part.index("Change password") < part.index("not your current password") < part.index("Delete this project")
+
+def test_people_folds_the_form_once_there_is_a_manager(asha):
+    assert 'name="sec" open' in asha.c.get("/people").text
+    asha.form("/people", what="add", name="Dev", role="manager", phone="98200 11111"); assert 'name="sec" open' not in asha.c.get("/people").text
+    assert 'name="sec" open' in asha.form("/people", what="add", name="9", role="manager", phone="98200 11111").text, "a mistake keeps the form open"
