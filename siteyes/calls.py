@@ -1,8 +1,9 @@
 """Calls with the project manager. SiteYes cannot listen to a call: Telegram and phone calls are private.
 After the call, someone from the CRM team types what was said, or sends a voice note. The agent writes the summary and updates the stage."""
-import json, os
+import json, os, subprocess, sys, threading
+from pathlib import Path
 import requests
-from . import agent, db, events, flow, mail, rules, talk
+from . import agent, db, events, flow, hear, mail, rules, talk
 from .flow import Refused, act, title
 
 AUDIO = {"ogg", "oga", "mp3", "m4a", "mp4", "wav", "webm", "aac", "flac", "opus", "amr", "3gp"}
@@ -17,22 +18,43 @@ action, about this stage only:
 TOOL = {"name": "log_call", "description": "Record the call.", "input_schema": {"type": "object", "properties": {"summary": {"type": "string"},
     "action": {"type": "string", "enum": list(ACTIONS)}, "date": {"type": "string"}, "why": {"type": "string"}}, "required": ["summary", "action"]}}
 
-def can_hear(): return bool(os.environ.get("SPEECH_KEY"))
+one = threading.Lock()       # one recording at a time, so a few together cannot fill the server's memory
+
+def can_hear(): return hear.ready() or bool(os.environ.get("SPEECH_KEY"))
+
+def listen(data):
+    """Our own speech-to-text. The process gets the recording and no keys."""
+    if not one.acquire(timeout=20): raise Refused("I am busy with another recording. Please try again in a minute, or type it.")
+    try:
+        r = subprocess.run([sys.executable, "-m", "siteyes.hear"], input=data, capture_output=True, timeout=50, cwd=Path(__file__).parent.parent,
+                           env={k: v for k, v in os.environ.items() if k in ("PATH", "TINYASR_DIR", "LD_LIBRARY_PATH")})
+        out = json.loads(r.stdout)
+    except (subprocess.TimeoutExpired, ValueError) as e: out = {"error": type(e).__name__}
+    finally: one.release()
+    if out.get("error") == "too long": raise Refused("That recording is over 5 minutes. Please send the important part, or type it.")
+    if "text" not in out:
+        print("Could not hear a recording:", out.get("error"), flush=True)
+        raise Refused("I could not turn that recording into text. Please type what was said.")
+    return out["text"]
 
 def transcribe(data, name):
-    """Turns a recording into text with any service that has an OpenAI-style address. The recording itself is never saved."""
+    """Turns a recording into text: here with TinyASR, or without it by any service that has an OpenAI-style address. The recording itself is never saved."""
     if not can_hear(): raise Refused("Voice is not set up yet. Please type what was said.")
     if name.rsplit(".", 1)[-1].lower() not in AUDIO: raise Refused("Please send a voice note or an audio file.")
+    if hear.ready(): words = listen(data)
+    else: words = online(data, name)
+    if len(words) < 3: raise Refused("I could not hear any words. Please type what was said.")
+    return words
+
+def online(data, name):
     try:
         r = requests.post(os.environ.get("SPEECH_URL", "https://api.groq.com/openai/v1").rstrip("/") + "/audio/transcriptions", timeout=50, headers={"Authorization": "Bearer " + os.environ["SPEECH_KEY"]},
                           files={"file": (name.replace(".oga", ".ogg"), data)}, data={"model": os.environ.get("SPEECH_MODEL", "whisper-large-v3"), "response_format": "json"})
         r.raise_for_status()
-        words = str(r.json().get("text") or "").strip()
+        return str(r.json().get("text") or "").strip()
     except (requests.RequestException, ValueError) as e:
         print("Speech service failed:", type(e).__name__, flush=True)
         raise Refused("I could not turn that recording into text. Please type what was said.")
-    if len(words) < 3: raise Refused("I could not hear any words. Please type what was said.")
-    return words
 
 def check(c):
     if not isinstance(c, dict) or c.get("action") not in ACTIONS: raise agent.Unusable("action is not on the list")

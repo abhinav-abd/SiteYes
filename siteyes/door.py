@@ -4,7 +4,7 @@ from urllib.parse import quote
 from flask import abort, g, redirect, request, session, send_file
 from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
-from . import backup, db, events, flow, mail
+from . import backup, db, events, flow, hear, mail
 
 ROLES = {"manager": "Project manager", "crm": "CRM team", "sales": "Sales"}
 WEB_ROLES = ("crm", "sales")
@@ -268,7 +268,7 @@ def add_pages(app, enter, too_many):
     @app.get("/privacy")
     def privacy():
         ai = "The project manager's replies, call notes and the stage's history, but not photos or certificates, are sent to Anthropic's Claude to choose the next step." if os.environ.get("ANTHROPIC_API_KEY") else "Replies are read by fixed rules on our server. They are not sent to an AI company."
-        voice = f" Voice notes and call recordings are sent to {os.environ.get('SPEECH_NAME', 'Groq')} to turn them into text. SiteYes keeps the text and not the recording. Tell the other person before you record a call." if os.environ.get("SPEECH_KEY") else ""
+        voice = " Voice notes and call recordings are turned into text on our own server and are not sent to another company. SiteYes keeps the text and not the recording. Tell the other person before you record a call." if hear.ready() else f" Voice notes and call recordings are sent to {os.environ.get('SPEECH_NAME', 'Groq')} to turn them into text. SiteYes keeps the text and not the recording. Tell the other person before you record a call." if os.environ.get("SPEECH_KEY") else ""
         post = " If the CRM team turns on email updates, stage details and the project manager's message are sent to the address they chose, through Resend." if mail.on() else ""
         return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, the project manager's phone number, Telegram chat numbers, stages, replies, notes from calls, site photos and certificates. Only people in your project can see them.</p><p>Messages to the project manager go through Telegram. {}{}{}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>We count which steps projects reach, without names, notes or photos{}. If you send us a comment about SiteYes, the SiteYes team reads it. A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai, voice, post, ", and send those counts to PostHog" if os.environ.get("POSTHOG_KEY") else ""))
 

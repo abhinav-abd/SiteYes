@@ -11,8 +11,8 @@ QUIET_HOURS = 24                                            # no reply for this 
 ASK_BEFORE = 3                                              # days before the planned date
 WAITING = tuple(DAYS)
 
-CAUSES = {"material": r"material|steel|cement|sand|concrete|rmc|brick|saman|maal", "labour": r"labou?r|worker|manpower|kamgar|mazdoor|contractor",
-          "drawings": r"drawing|design|consultant|structural|modification|revis"}      # why a stage is late, for the monthly count
+CAUSES = {"material": r"material|steel|cement|sand|concrete|rmc|brick|saman|maal|सीमेंट|स्टील|मटेरियल|मटीरियल|रेत|कंक्रीट|सामान|माल", "labour": r"labou?r|worker|manpower|kamgar|mazdoor|contractor|लेबर|मजदूर|मज़दूर|कामगार|ठेकेदार",
+          "drawings": r"drawing|design|consultant|structural|modification|revis|ड्रॉइंग|ड्राइंग|डिज़ाइन|डिजाइन"}      # why a stage is late, for the monthly count
 
 def cause(text):
     """Every cause the words mention, like "material,labour", or None."""
