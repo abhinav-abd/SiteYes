@@ -1,0 +1,192 @@
+[
+ {
+  "text": "slab bhar diya kal raat ko",
+  "photos": 4,
+  "ok": [
+   [
+    "ready",
+    -1
+   ]
+  ]
+ },
+ {
+  "text": "concrete dal diya parso",
+  "photos": 4,
+  "ok": [
+   [
+    "ready",
+    -2
+   ]
+  ]
+ },
+ {
+  "text": "we poured it last night",
+  "photos": 4,
+  "ok": [
+   [
+    "ready",
+    -1
+   ]
+  ]
+ },
+ {
+  "text": "mixer kharab ho gaya, theek hone tak kuch nahi hoga",
+  "photos": 0,
+  "ok": [
+   [
+    "blocked",
+    null
+   ]
+  ]
+ },
+ {
+  "text": "mazdoor gaon chale gaye hain",
+  "photos": 0,
+  "ok": [
+   [
+    "blocked",
+    null
+   ],
+   [
+    "ask",
+    null
+   ]
+  ]
+ },
+ {
+  "text": "bas railing bachi hai, do din aur de do",
+  "photos": 0,
+  "ok": [
+   [
+    "move_date",
+    2
+   ],
+   [
+    "move_date",
+    3
+   ]
+  ]
+ },
+ {
+  "text": "परसों तक भर देंगे",
+  "photos": 0,
+  "ok": [
+   [
+    "move_date",
+    2
+   ]
+  ]
+ },
+ {
+  "text": "naya maal aane mein dus din lagenge, uske 2 din baad khatam",
+  "photos": 0,
+  "ok": [
+   [
+    "move_date",
+    12
+   ],
+   [
+    "move_date",
+    13
+   ]
+  ]
+ },
+ {
+  "text": "fifty percent done",
+  "photos": 4,
+  "ok": [
+   [
+    "ask",
+    null
+   ]
+  ]
+ },
+ {
+  "text": "sab theek hai sir",
+  "photos": 0,
+  "ok": [
+   [
+    "ask",
+    null
+   ],
+   [
+    "ask_crm",
+    null
+   ]
+  ]
+ },
+ {
+  "text": "inspection fail ho gaya, thoda todna padega",
+  "photos": 4,
+  "ok": [
+   [
+    "blocked",
+    null
+   ],
+   [
+    "ask",
+    null
+   ],
+   [
+    "ask_crm",
+    null
+   ]
+  ]
+ },
+ {
+  "text": "kal inspection hai, uske baad batata hoon",
+  "photos": 0,
+  "ok": [
+   [
+    "ask",
+    null
+   ],
+   [
+    "ask_crm",
+    null
+   ]
+  ]
+ },
+ {
+  "text": "barish ruki toh Sunday tak ho jayega",
+  "photos": 0,
+  "ok": [
+   [
+    "move_date",
+    "sunday"
+   ]
+  ]
+ },
+ {
+  "text": "photo kal bhejta hoon, kaam toh Friday ko hi ho gaya tha",
+  "photos": 0,
+  "ok": [
+   [
+    "ask",
+    null
+   ]
+  ]
+ },
+ {
+  "text": "पाऊस थांबला की दोन दिवसात होईल",
+  "photos": 0,
+  "ok": [
+   [
+    "move_date",
+    2
+   ],
+   [
+    "move_date",
+    3
+   ],
+   [
+    "ask",
+    null
+   ],
+   [
+    "blocked",
+    null
+   ]
+  ]
+ }
+]

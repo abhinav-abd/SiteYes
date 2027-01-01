@@ -10,7 +10,9 @@ No reply for 24 hours: the CRM team is told to call. After the call they type or
 3. `python -m siteyes`, then open http://127.0.0.1:5000
 
 Tests: `pip install pytest`, then `python -m pytest -q`.
-Check the AI on 36 replies (needs `ANTHROPIC_API_KEY`): `python tests/check_agent.py`. It must get 32 right.
+Check the AI on 36 replies: `python -m siteyes.check_ai`. It must get 32 right.
+
+The AI is Claude (`ANTHROPIC_API_KEY`) or, free, open models on Groq (`GROQ_API_KEY` and `GROQ_MODELS`). Groq allows about 100 requests a day for each model. When they are used up, fixed rules read the replies.
 
 ## Put it online (Railway)
 Any host works if it runs a Dockerfile, stays on and has a disk.
@@ -39,6 +41,7 @@ Forgot a password? A CRM team member can make a new link on the People page. If 
 |---|---|
 | `flow.py` | The steps, and who may do what |
 | `agent.py` | Chooses the next action, and checks it |
+| `llm.py` | Talks to Claude or Groq |
 | `rules.py` | Reads replies without AI |
 | `talk.py` | What SiteYes says, reminders and alerts |
 | `calls.py` | Call notes and voice notes, turned into a summary |

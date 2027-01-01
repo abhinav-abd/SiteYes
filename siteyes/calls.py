@@ -3,7 +3,7 @@ After the call, someone from the CRM team types what was said, or sends a voice 
 import json, os, subprocess, sys, threading
 from pathlib import Path
 import requests
-from . import agent, checks, db, events, flow, hear, mail, rules, talk
+from . import agent, checks, db, events, flow, hear, llm, mail, rules, talk
 from .flow import Refused, act, title
 
 AUDIO = {"ogg", "oga", "mp3", "m4a", "mp4", "wav", "webm", "aac", "flac", "opus", "amr", "3gp"}
@@ -74,6 +74,7 @@ def understand(s, words):
     if agent.allowed(s["ws"]):
         about = json.dumps({"today": db.today().strftime("%Y-%m-%d, %A"), "stage": title(s), "planned": s["plan"], "call": words}, ensure_ascii=False)
         try: return check(agent.call([{"role": "user", "content": f"<stage>{about}</stage>"}], SYSTEM, TOOL)), "ai"
+        except llm.Busy: pass
         except (agent.Unusable, requests.RequestException, StopIteration, KeyError, ValueError) as e:
             events.track(s["ws"], "agent_failed", why="refused" if isinstance(e, agent.Unusable) else type(e).__name__)
     return by_rules(s, words), "rules"

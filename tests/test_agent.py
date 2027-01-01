@@ -1,7 +1,7 @@
 import pytest, requests
 from siteyes import agent, db, flow, talk
 from conftest import four
-import check_agent
+from siteyes import check_ai as check_agent
 
 @pytest.fixture
 def pm(ws, sid):
