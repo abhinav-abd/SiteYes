@@ -75,8 +75,8 @@ def state(**more):
         items.append({"id": s["id"], "t": s["tower"], "n": n or 1, "nf": not n, "frame": stages.kind(s["name"]) in ("slab", "base", None), "whole": not n and stages.kind(s["name"]) not in ("slab", "base"), "units": s["units"], "shots": stages.labels(s["name"]), "m": flow.title(s), "amt": s["amount"], "price": s["price"], "share": s["share"], "flats": s["flats"], "plan": s["plan"], "askon": s["ask_on"], "lock": bool(s["locked"]),
                       "st": s["status"], "due": s["due"], "fin": s["finished"], "cert": s["cert_no"], "raised": s["raised_at"], "why": s["blocked"], "back": s["sent_back"],
                       "q": s["question"], "hascert": bool(s["cert_file"]), "alert": bool(s["alerted"]) and s["status"] == "manager", "since": s["quiet_since"], "pm": p and p["name"], "phone": p and p["phone"],
-                      "done": s["done_on"], "certpdf": (s["cert_file"] or "").endswith(".pdf"),
-                      "moved": {"n": len(real), "old": real[-1]["old"], "new": real[-1]["new"], "kind": real[-1]["kind"], "words": real[-1]["words"], "restart": real[-1]["restart"]} if real else None, "kinds": (moves[-1]["kind"] or "") if moves else "",
+                      "done": s["done_on"], "needcert": not flow.cert_ok(s), "certpdf": (s["cert_file"] or "").endswith(".pdf"),
+                      "moved": {"n": len(real), "old": real[-1]["old"], "new": real[-1]["new"], "kind": real[-1]["kind"], "words": real[-1]["words"], "restart": real[-1]["restart"], "dates": [real[0]["old"], *(m["new"] for m in real)]} if real else None, "kinds": (moves[-1]["kind"] or "") if moves else "",
                       "undo": calls.can_undo(s, logged[0] if logged else None), "calls": [{k: c[k] for k in ("at", "who", "words", "summary", "voice")} for c in logged], "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
                       "certurl": f"/cert/{s['id']}" if s["cert_file"] and s["cert_file"] != "sample" else None,
                       "log": db.rows("SELECT at,who,action,detail FROM history WHERE stage_id=? ORDER BY id DESC LIMIT 30", s["id"])[::-1]})

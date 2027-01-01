@@ -168,3 +168,16 @@ def test_a_page_never_runs_an_old_script(tmp_path):
     for page, name in (("/", "site.js"), ("/sample", "app.js")):
         now = hashlib.sha256((Path(web.__file__).parent / "static" / name).read_bytes()).hexdigest()[:10]
         link = re.search(rf"/static/{name}\?v=\w+", c.get(page).text)[0]; assert link.endswith(now) and c.get(link).status_code == 200
+
+
+def test_every_date_a_stage_had_is_shown_in_order(ws, sid):
+    from flask import g
+    from siteyes import web
+    for n in (5, 9):
+        flow.act(ws, sid, "crm", "ask") if flow.stage(ws, sid)["status"] != "manager" else None
+        flow.act(ws, sid, "siteyes", "delay", plan=db.day(n), words="labour", kind="labour")
+    app = web.create_app()
+    with app.test_request_context("/"):
+        g.ws, g.role, g.name, g.person = db.row("SELECT * FROM workspaces WHERE id=?", ws), "sales", "S", None
+        item = web.state().get_json()["items"][0]
+    assert item["moved"]["dates"] == [db.day(1), db.day(5), db.day(9)] and item["needcert"] is True
