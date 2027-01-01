@@ -1,5 +1,6 @@
 """Sign-up, login, invites and people. Plain pages that work without JavaScript."""
 import hashlib, hmac, os, re, secrets, sqlite3
+from pathlib import Path
 from urllib.parse import quote
 from flask import abort, g, redirect, request, session, send_file
 from markupsafe import Markup, escape
@@ -16,11 +17,21 @@ h1{font-weight:850;font-stretch:120%;font-size:clamp(28px,6vw,38px);line-height:
 form{display:grid;gap:14px;margin:18px 0}label{display:grid;gap:5px;font-weight:650}label small{font-weight:400;color:#55625b}input,select{font:inherit;border:2px solid var(--ink);background:#fff;border-radius:4px;min-height:52px;padding:0 12px;width:100%}
 button{font:750 18px Archivo,sans-serif;min-height:58px;padding:0 20px;border:0;border-radius:4px;background:var(--deep);color:#fff;cursor:pointer}.quiet{background:#dddcd6;color:var(--ink);min-height:44px;font-size:16px}
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px}.err{color:#a52d0b;font-weight:650}ul{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}li{border-bottom:1px solid var(--line);padding:14px 0;display:grid;gap:6px}
+.tb{display:grid;gap:5px}.tel{display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px}.tel input{font-weight:650}li .tb{flex:1 1 100%}
 li b{font-weight:700}li span{color:#55625b}.wa{display:inline-flex;align-items:center;min-height:44px;font-weight:650}.todo{background:#fff;border:1px solid var(--line);border-radius:4px;padding:14px 18px;margin:0 0 18px}.todo ol{margin:6px 0 0;padding-left:20px}.todo li{display:list-item;border:0;padding:4px 0}
 li form{display:flex;flex-wrap:wrap;gap:8px;margin:0}code{background:#fff;border:1px solid var(--line);border-radius:4px;padding:9px 11px;font-size:15px;overflow-wrap:anywhere;user-select:all}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 0;border-bottom:1px solid var(--line);font-weight:400}td{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}"""
 
-TEL = Markup('inputmode="tel" autocomplete="off" maxlength="17" pattern="{}" title="{}"').format(checks.PHONE, checks.PHONE_HELP)
+TEL = Markup('inputmode="tel" autocomplete="off" maxlength="17"')
+
+def tel(pid, label, code="", number="", note="", need=False):
+    """Country code and number, side by side. phone.js keeps them tidy while typing."""
+    return Markup('<div class="tb"><label for="{i}">{l}{s}</label><div class="tel"><input name="code" type="tel" aria-label="Country code" autocomplete="off" maxlength="5" value="{c}" required><input id="{i}" name="phone" type="tel" {a} placeholder="9820011111" value="{v}"{r}></div></div>').format(
+        i=pid, l=label, s=Markup("<small>{}</small>").format(note) if note else "", c=code or "+91", a=TEL, v=number, r=Markup(" required") if need else "")
+
+def script(name):
+    """A page's script, asked for by version, so an old copy is never used."""
+    return Markup('<script src="/static/{}?v={}"></script>').format(name, hashlib.sha256((Path(__file__).parent / "static" / name).read_bytes()).hexdigest()[:10])
 
 def mark(p):
     """Changes with the password, so a new password logs every other device out."""
@@ -196,13 +207,13 @@ def add_pages(app, enter, too_many):
                     if role not in ROLES: raise flow.Refused("Choose a role.")
                     tower = checks.tower(f("tower")) if role == "manager" and f("tower") else ""
                     if role == "manager" and not f("phone"): raise flow.Refused("Give the project manager's phone number, so someone can call when there is no reply.")
-                    number = checks.phone(f("phone")) if f("phone") else ""
+                    number = checks.phone_with(f("code"), f("phone")) if f("phone") else ""
                     if db.row("SELECT 1 FROM people WHERE ws=? AND role=? AND lower(name)=lower(?) AND lower(tower)=lower(?) AND phone=?", ws, role, name, tower, number): raise flow.Refused(f"{name} is already on this project.")
                     if db.row("SELECT COUNT(*) n FROM people WHERE ws=?", ws)["n"] >= 100: raise flow.Refused("This project already has 100 people.")
                     flow.add_person(ws, name, role, tower, number)
                 except flow.Refused as no: wrong = str(no)
             elif p and what == "phone":
-                try: db.run("UPDATE people SET phone=? WHERE id=?", checks.phone(f("phone")), p["id"])
+                try: db.run("UPDATE people SET phone=? WHERE id=?", checks.phone_with(f("code"), f("phone")), p["id"])
                 except flow.Refused as no: wrong, fix = str(no), p["id"]
             elif p and what == "link" and p["id"] != g.person["id"]:       # the old device or password stops working
                 db.run("UPDATE people SET code=?, tgcode=NULL, chat_id=NULL, pw=NULL, step=NULL WHERE id=?", secrets.token_urlsafe(12), p["id"])
@@ -217,8 +228,8 @@ def add_pages(app, enter, too_many):
             elif p["code"]: how = Markup('<span>Send this link to {} only. It works once.</span><code>{}</code><a class="wa" href="https://wa.me/?text={}" target="_blank" rel="noopener">Share on WhatsApp</a>').format(p["name"], invite(p), quote(f"Hi {p['name']}, please open this link to {'get SiteYes messages in Telegram' if p['role'] == 'manager' else 'join SiteYes'} for {g.ws['name']}: {invite(p)}"))
             else: how = Markup("<span>{}</span>").format("Joined on Telegram" if p["chat_id"] else p["email"] or "")
             if p["role"] == "manager" and not checks.phone_ok(p["phone"]):
-                how += Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}"><label for="ph{i}">{l}<input id="ph{i}" name="phone" type="tel" {a} value="{v}" required></label><button class="quiet" name="what" value="phone">Save phone</button></form>{e}').format(
-                    t=token(), i=p["id"], l="This phone number looks wrong. Type it again" if p["phone"] else "Phone", a=TEL, v=f("phone") if fix == p["id"] else "", e=error(wrong) if fix == p["id"] else "")
+                how += Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}">{b}<button class="quiet" name="what" value="phone">Save phone</button></form>{e}').format(
+                    t=token(), i=p["id"], b=tel(f"ph{p['id']}", "This phone number looks wrong. Type it again" if p["phone"] else "Phone", f("code") if fix == p["id"] else "", f("phone") if fix == p["id"] else "", need=True), e=error(wrong) if fix == p["id"] else "")
             tools = "" if p["id"] == g.person["id"] else Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}">{l}<button class="quiet" name="what" value="remove">Remove</button></form>').format(
                 t=token(), i=p["id"], l="" if p["code"] else Markup('<button class="quiet" name="what" value="link">New link</button>'))
             rows += Markup("<li><b>{}</b><span>{}</span>{}{}</li>").format(p["name"], role, how, tools)
@@ -226,8 +237,8 @@ def add_pages(app, enter, too_many):
         left = Markup('<div class="todo"><b>Still to do</b><ol>{}</ol></div>').format(Markup("").join(Markup('<li>{}</li>').format(t if u.startswith("/") else Markup('<a href="{}">{}</a>').format(u, t)) for t, u in still)) if still else Markup("<p><b>Setup is done.</b></p>")
         kept = lambda name: f(name) if wrong and not fix else ""       # what was typed stays when something needs fixing
         options = Markup("").join(Markup('<option value="{}"{}>{}</option>').format(k, Markup(" selected") if k == kept("role") else "", v) for k, v in ROLES.items())
-        return page("People", Markup('<h1>People on {}</h1>{}<p>SiteYes asks the project manager on Telegram. The CRM team and Sales use this website.</p><ul>{}</ul><h2 id="add">Add a person</h2>{}<form method="post" action="/people#add">{}<input type="hidden" name="what" value="add">{}<label for="role">Role<select id="role" name="role">{}</select></label><label for="tower">Tower<small>Only if this project manager handles one tower. Leave empty for all.</small><input id="tower" name="tower" maxlength="40" placeholder="B" value="{}"></label><label for="phone">Project manager’s phone<small>A 10 digit mobile number. Shown when there is no reply and someone should call.</small><input id="phone" name="phone" type="tel" {} placeholder="98200 11111" value="{}"></label><button>Add person</button></form><p><a href="/app">Go to your stages</a></p>').format(
-            g.ws["name"], left, rows, error(wrong) if not fix else "", token(), field("Name", "name", value=kept("name"), minlength=2, maxlength=60), options, kept("tower"), TEL, kept("phone")), 400 if wrong else 200)
+        return page("People", Markup('<h1>People on {}</h1>{}<p>SiteYes asks the project manager on Telegram. The CRM team and Sales use this website.</p><ul>{}</ul><h2 id="add">Add a person</h2>{}<form method="post" action="/people#add">{}<input type="hidden" name="what" value="add">{}<label for="role">Role<select id="role" name="role">{}</select></label><label for="tower">Tower<small>Only if this project manager handles one tower. Leave empty for all.</small><input id="tower" name="tower" maxlength="40" placeholder="B" value="{}"></label>{}<button>Add person</button></form><p><a href="/app">Go to your stages</a></p>{}').format(
+            g.ws["name"], left, rows, error(wrong) if not fix else "", token(), field("Name", "name", value=kept("name"), minlength=2, maxlength=60), options, kept("tower"), tel("phone", "Project manager’s phone", kept("code"), kept("phone"), "10 digits. For another country, change +91 to its code. SiteYes shows this number when someone should call."), script("phone.js")), 400 if wrong else 200)
 
     @app.route("/account", methods=["GET", "POST"])
     def account():

@@ -71,3 +71,15 @@ def test_excel_rows_get_the_same_checks(asha):
     ws = db.row("SELECT id FROM workspaces")["id"]
     out = excel.load(ws, "p.csv", f"Tower,Stage,Planned date\n@@,5th floor slab,{db.day(9)}\nB,999,{db.day(9)}\nB,5th floor slab,1999-01-01\nB,6th floor slab,{db.day(9)}\n".encode())
     assert out["added"] == 1 and len(out["skipped"]) == 3
+
+@pytest.mark.parametrize("code,number,kept", [("+91", "9820011111", "+91 98200 11111"), ("", "9820011111", "+91 98200 11111"), ("91", "+91 98200 11111", "+91 98200 11111"), ("+971", "501234567", "+971501234567"), ("+44", "07911 123456", "+447911123456"), ("+1", "4155552671", "+14155552671")])
+def test_country_code_and_number(code, number, kept): assert checks.phone_with(code, number) == kept
+
+@pytest.mark.parametrize("code,number", [("+91", "98200111110"), ("+91", "987654321......"), ("+91", "987654321000000"), ("+91", "982001111"), ("abc", "9820011111"), ("+0", "9820011111"), ("+12345", "9820011111"), ("+971", "50"), ("+971", "12345678901234567")])
+def test_wrong_country_code_or_number(code, number):
+    with pytest.raises(Refused): checks.phone_with(code, number)
+
+def test_a_manager_from_another_country(asha):
+    page = asha.c.get("/people").text; assert 'value="+91"' in page and "/static/phone.js?v=" in page
+    r = asha.form("/people", what="add", name="Omar", role="manager", code="+971", phone="50"); assert r.status_code == 400 and 'value="+971"' in r.text and 'value="50"' in r.text
+    asha.form("/people", what="add", name="Omar", role="manager", code="+971", phone="501234567"); assert db.row("SELECT phone FROM people WHERE name='Omar'")["phone"] == "+971501234567"
