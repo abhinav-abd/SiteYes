@@ -2,7 +2,7 @@
 const $ = (id) => document.getElementById(id);
 
 // ---- isometric drawing ----
-const S = 54, W = 6, D = 4, H = 1.9, T = .27, BASE = 545, START = 3, ADD = 4;
+const S = 54, W = 6, D = 4, H = 1.9, T = .27, BASE = 545, START = 3, ADD = 1;
 const P = (x, y, z) => [(385 + (x - y) * .866 * S).toFixed(1), (BASE + (x + y) * .5 * S - z * S).toFixed(1)].join();
 const poly = (c, ...p) => `<polygon class="${c}" points="${p.map((q) => P(...q)).join(' ')}"/>`;
 const L = (c, x0, x1, z0, z1, y = D) => poly(c, [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]);
@@ -48,43 +48,15 @@ $('pics').innerHTML = [
   sky + '<path d="M14 14L32 8V50H14Z" fill="#8d8b83"/><path d="M32 8L48 15V50H32Z" fill="#d3d1c8"/><path d="M14 22L32 17 48 23M14 31L32 27 48 32M14 40L32 38 48 41" stroke="#43534b" stroke-width="2.4" fill="none"/>'
 ].map((x, i) => `<svg viewBox="0 0 60 50" role="img" aria-label="${['Slab from above', 'Column steel', 'Supports below', 'Tower from outside'][i]}">${x}</svg>`).join('');
 
-// ---- each scroll adds a floor ----
-const steps = [...document.querySelectorAll('.step')], still = matchMedia('(prefers-reduced-motion:reduce)');
-let cur = -1, raf = 0;
-const goal = () => { const h = steps[0].offsetHeight, y = -$('story').getBoundingClientRect().top; return Math.max(0, Math.min(ADD, y / h)); };
+// ---- the crane lowers one floor when the page opens ----
 const ease = (t) => 1 - Math.pow(1 - t, 3);
-const paint = (p) => {
-  let hook = 'M385 34V96';
-  for (let i = 0; i < ADD; i++) { const t = Math.max(0, Math.min(1, (p - i - .12) / .7)), e = ease(t), up = (1 - e) * -170, n = START + i, g = $('f' + n);
-    g.setAttribute('transform', `translate(0 ${up.toFixed(1)})`); g.style.opacity = Math.min(1, t * 5); g.style.visibility = t ? 'visible' : 'hidden';
-    $('d' + (n - 1)).style.opacity = 1 - Math.min(1, t * 6); }
-  const lift = Math.max(0, p - .1) * H * S * .97; $('cam').setAttribute('transform', `translate(0 ${lift.toFixed(1)})`);
-  const i = Math.floor(p - .12), t = p - .12 - i;
-  if (i >= 0 && i < ADD && t < .72) { const e = ease(Math.min(1, t / .7)), dy = (1 - e) * -170 + lift, z = (START + i + 1) * H, q = [[0, 0], [W, 0], [W, D], [0, D]].map(([x, y]) => P(x, y, z).split(',').map(Number)), hy = Math.max(44, q[0][1] + dy - 40); hook = `M385 34V${hy}` + q.map(([x, y]) => `M385 ${hy}L${x} ${(y + dy).toFixed(1)}`).join(''); }
-  $('hook').setAttribute('d', hook);
+const paint = (t) => {
+  const e = ease(t), up = (1 - e) * -170, lift = e * H * S * .97, hy = P(0, 0, (START + 1) * H).split(',').map(Number)[1], g = $('f' + START);
+  g.setAttribute('transform', `translate(0 ${up.toFixed(1)})`); g.style.opacity = Math.min(1, t * 5); $('d' + (START - 1)).style.opacity = 1 - Math.min(1, t * 6);
+  $('cam').setAttribute('transform', `translate(0 ${lift.toFixed(1)})`);
+  const dy = up + lift, y = Math.max(44, hy + dy - 40), q = [[0, 0], [W, 0], [W, D], [0, D]].map(([a, b]) => P(a, b, (START + 1) * H).split(',').map(Number));
+  $('hook').setAttribute('d', t < 1 ? `M385 34V${y}` + q.map(([a, b]) => `M385 ${y}L${a} ${(b + dy).toFixed(1)}`).join('') : 'M385 34V96');
 };
-const tick = () => { raf = 0; const g = still.matches ? Math.round(goal()) : goal(); if (cur < 0 || still.matches) cur = g; else cur += (g - cur) * .16; if (Math.abs(g - cur) < .002) cur = g; paint(cur); if (cur !== g) raf = requestAnimationFrame(tick); };
-const wake = () => { if (!raf) raf = requestAnimationFrame(tick); };
-addEventListener('scroll', wake, { passive: true }); addEventListener('resize', wake); tick();
-
-// ---- the yes ----
-let timer = 0;
-const count = (to, end) => { cancelAnimationFrame(timer); if (still.matches) { $('sum').textContent = end; return; } const t0 = performance.now(); const f = (t) => { const k = Math.min(1, (t - t0) / 900); $('sum').textContent = k < 1 ? `₹${(to * ease(k)).toFixed(1)} cr` : end; if (k < 1) timer = requestAnimationFrame(f); }; timer = requestAnimationFrame(f); };
-const top = $('f' + (START + ADD - 1)), edge = $('edge').firstElementChild;
-const set = (on) => {
-  $('story').classList.toggle('yes', on); top.classList.toggle('wait', !on); top.classList.toggle('go', on); edge.style.transition = 'fill .7s'; edge.setAttribute('fill', on ? '#0f4a34' : 'var(--orange)');
-  $('ask').textContent = on ? 'Raised for 18 flats' : 'Is the demand raised in your CRM?';
-  $('say').textContent = on ? 'This stage is off your list. SiteYes moves on to the next one.' : 'Tower B, 7th floor slab. 18 flats are waiting on your yes.';
-  $('go').hidden = on; $('more').hidden = !on; $('undo').hidden = !on; (on ? $('undo') : $('go')).focus({ preventScroll: true });
-  if (on) count(1.9, '₹1.9 cr'); else { cancelAnimationFrame(timer); $('sum').textContent = '₹1.9 cr'; }
-};
-$('go').addEventListener('click', () => set(true)); $('undo').addEventListener('click', () => set(false));
-
-// ---- the name, as wide as the page ----
-const big = $('big'), word = [...'SiteYes'];
-const lay = () => { big.innerHTML = '<text id="m" x="0" y="0" visibility="hidden"></text>'; const m = $('m'), w = word.map((c) => { m.textContent = c; return m.getComputedTextLength(); }), sum = w.reduce((a, b) => a + b, 0) - 12 * 6, k = 1400 / sum; let x = 20;
-  big.setAttribute('viewBox', `0 0 1440 ${Math.round(222 * k)}`);
-  big.innerHTML = word.map((c, i) => { const s = `<g transform="translate(${x.toFixed(1)} ${(218 * k).toFixed(1)}) scale(${k.toFixed(4)})"><text class="${i > 3 ? 'yes3' : ''}" style="animation-delay:${i * 70}ms">${c}</text></g>`; x += (w[i] - 12) * k; return s; }).join(''); };
-lay(); document.fonts?.ready.then(lay);
-const seen = new IntersectionObserver((e) => { if (e[0].isIntersecting) { big.classList.add('drop'); seen.disconnect(); } }, { threshold: .3 }); seen.observe(big);
+if (matchMedia('(prefers-reduced-motion:reduce)').matches) paint(1);
+else { let from = 0; paint(0); const go = (now) => { from = from || now; const t = Math.min(1, Math.max(0, now - from - 250) / 1100); paint(t); if (t < 1) requestAnimationFrame(go); }; requestAnimationFrame(go); }
 }

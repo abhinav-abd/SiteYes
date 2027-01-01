@@ -147,7 +147,7 @@ def create_app():
         """The home page. Someone who is logged in gets a way back to their project instead of Sign up and Log in."""
         text = (Path(app.static_folder) / "site.html").read_text("utf-8")
         if mine():
-            text = re.sub("<!--in-->.*?<!--/in-->", '<a href="/app">Open your project</a>', text)
+            text = re.sub("<!--in-->.*?<!--/in-->", '<a href="/app">Your project</a>', text)
             text = re.sub("<!--start-->.*?<!--/start-->", '<a class="btn main" href="/app">Open your project</a>', text)
         return text
 
