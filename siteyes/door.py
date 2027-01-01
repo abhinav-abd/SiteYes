@@ -164,7 +164,7 @@ def add_pages(app, enter, too_many):
                 log_in(db.row("SELECT * FROM people WHERE id=?", pid))
                 return redirect("/people")
             except flow.Refused as no: wrong = str(no)
-        return page("Sign up", Markup('<h1>Use SiteYes on your project</h1><p>You will be the CRM team for this project. Next, you add your project manager.</p>{}<form method="post">{}{}{}{}{}<button>Create project</button></form><p><a href="/login">I have an account</a></p><p>By signing up you agree to how we <a href="/privacy">keep your data</a>.</p>').format(
+        return page("Sign up", Markup('<h1>Use SiteYes on your project</h1><p>You join as the CRM team.</p>{}<form method="post">{}{}{}{}{}<button>Create project</button></form><p><a href="/login">I have an account</a></p><p>By signing up you agree to how we <a href="/privacy">keep your data</a>.</p>').format(
             error(wrong), token(), field("Your name", "name", value=f("name"), minlength=2, maxlength=60, autocomplete="name"), field("Project name", "project", value=f("project"), minlength=2, maxlength=80),
             field("Work email", "email", "email", f("email"), maxlength=200, autocomplete="email"), field("Password", "password", "password", note="At least 10 characters", minlength=10, maxlength=200, autocomplete="new-password")), 400 if wrong else 200)
 
@@ -246,14 +246,15 @@ def add_pages(app, enter, too_many):
                 t=token(), i=p["id"], n=p["name"], c=Markup("<span>Or copy this link. It works once, so send it to {} only.</span><code>{}</code>").format(p["name"], invite(p)) if p["code"] and invite(p) else "", l="" if p["code"] else Markup('<button class="quiet" name="what" value="link">New link</button>'))
             rows += Markup("<li><b>{}</b><span>{}</span><div class=\"go\">{}{}</div></li>").format(p["name"], role, how, tools)
         still = todo(ws, g.person)
-        left = Markup('<div class="todo"><b>Still to do</b><ol>{}</ol></div>').format(Markup("").join(Markup('<li>{}</li>').format(t if u.startswith("/") else Markup('<a href="{}">{}</a>').format(u, t)) for t, u in still)) if still else Markup("<p><b>Setup is done.</b></p>")
-        if still and still[0][1] == "/people#add": left = Markup("<p>Next, add your project manager. SiteYes asks them on Telegram.</p>")
+        here = [(t, u) for t, u in still if still[0][1] != "/people#add" and not t.startswith("Send ")]       # the page itself already shows the first steps
+        left = Markup("").join(Markup('<p class="todo">{}</p>').format(t if u.startswith("/") else Markup('<a href="{}">{}</a>').format(u, t)) for t, u in here) if still else Markup("<p><b>Setup is done.</b></p>")
         kept = lambda name: f(name) if wrong and not fix else ""       # what was typed stays when something needs fixing
         options = Markup("").join(Markup('<option value="{}"{}>{}</option>').format(k, Markup(" selected") if k == kept("role") else "", v) for k, v in ROLES.items())
-        add = Markup('{}<form method="post" action="/people#add">{}<input type="hidden" name="what" value="add">{}<label for="role">Role<select id="role" name="role">{}</select></label><label for="tower" data-pm>Tower<small>Only if they handle one tower. Leave empty for all.</small><input id="tower" name="tower" maxlength="40" placeholder="B" value="{}"></label><div data-pm>{}</div><button>Add person</button></form>').format(
-            error(wrong) if not fix else "", token(), field("Name", "name", value=kept("name"), minlength=2, maxlength=60), options, kept("tower"), tel("phone", "Project manager’s phone", kept("code"), kept("phone"), "10 digits. For another country, change +91 to its code."))
-        start = not db.row("SELECT 1 FROM people WHERE ws=? AND role='manager'", ws) or bool(wrong and not fix)
-        return page("People", Markup('<h1>People on {}</h1>{}<ul>{}</ul><div id="add">{}</div>{}').format(g.ws["name"], left, rows, fold("Add a person", "", add, start), script("phone.js")), 400 if wrong else 200, nav("People"))
+        add = Markup('{}<form method="post" action="/people#add">{}<input type="hidden" name="what" value="add">{}<label for="role">Role<select id="role" name="role">{}</select></label><label for="tower" data-pm>Tower<small>Leave empty for all towers.</small><input id="tower" name="tower" maxlength="40" placeholder="B" value="{}"></label><div data-pm>{}</div><button>Add person</button></form>').format(
+            error(wrong) if not fix else "", token(), field("Name", "name", value=kept("name"), minlength=2, maxlength=60), options, kept("tower"), tel("phone", "Project manager’s phone", kept("code"), kept("phone"), "Not in India? Change +91."))
+        managers = db.row("SELECT 1 FROM people WHERE ws=? AND role='manager'", ws)
+        start = not managers or bool(wrong and not fix)
+        return page("People", Markup('<h1>People on {}</h1>{}<ul>{}</ul><div id="add">{}</div>{}').format(g.ws["name"], left, rows, fold("Add a person" if managers else "Add your project manager", "" if managers else "SiteYes asks them on Telegram", add, start), script("phone.js")), 400 if wrong else 200, nav("People"))
 
     @app.route("/account", methods=["GET", "POST"])
     def account():
