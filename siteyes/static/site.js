@@ -48,15 +48,20 @@ $('pics').innerHTML = [
   sky + '<path d="M14 14L32 8V50H14Z" fill="#8d8b83"/><path d="M32 8L48 15V50H32Z" fill="#d3d1c8"/><path d="M14 22L32 17 48 23M14 31L32 27 48 32M14 40L32 38 48 41" stroke="#43534b" stroke-width="2.4" fill="none"/>'
 ].map((x, i) => `<svg viewBox="0 0 60 50" role="img" aria-label="${['Slab from above', 'Column steel', 'Supports below', 'Tower from outside'][i]}">${x}</svg>`).join('');
 
-// ---- the crane lowers one floor when the page opens ----
-const ease = (t) => 1 - Math.pow(1 - t, 3);
+// ---- a floor hangs from the crane, and scrolling lowers it into place ----
+const HANG = 92, ease = (t) => t * t * (3 - 2 * t);
+const corners = [[0, 0], [W, 0], [W, D], [0, D]].map(([a, b]) => P(a, b, (START + 1) * H).split(',').map(Number)), lift = H * S * .97, under = $('d' + (START - 1));
+$('cam').setAttribute('transform', `translate(0 ${lift.toFixed(1)})`);
 const paint = (t) => {
-  const e = ease(t), up = (1 - e) * -170, lift = e * H * S * .97, hy = P(0, 0, (START + 1) * H).split(',').map(Number)[1], g = $('f' + START);
-  g.setAttribute('transform', `translate(0 ${up.toFixed(1)})`); g.style.opacity = Math.min(1, t * 5); $('d' + (START - 1)).style.opacity = 1 - Math.min(1, t * 6);
-  $('cam').setAttribute('transform', `translate(0 ${lift.toFixed(1)})`);
-  const dy = up + lift, y = Math.max(44, hy + dy - 40), q = [[0, 0], [W, 0], [W, D], [0, D]].map(([a, b]) => P(a, b, (START + 1) * H).split(',').map(Number));
-  $('hook').setAttribute('d', t < 1 ? `M385 34V${y}` + q.map(([a, b]) => `M385 ${y}L${a} ${(b + dy).toFixed(1)}`).join('') : 'M385 34V96');
+  const up = (1 - ease(t)) * -HANG, dy = up + lift, y = Math.max(44, corners[0][1] + dy - 40);
+  $('f' + START).setAttribute('transform', `translate(0 ${up.toFixed(1)})`); under.style.opacity = 1 - Math.max(0, Math.min(1, t * 2.5 - 1));
+  $('hook').setAttribute('d', `M385 34V${y.toFixed(1)}` + (t < 1 ? corners.map(([a, b]) => `M385 ${y.toFixed(1)}L${a} ${(b + dy).toFixed(1)}`).join('') : ''));
 };
-if (matchMedia('(prefers-reduced-motion:reduce)').matches) paint(1);
-else { let from = 0; paint(0); const go = (now) => { from = from || now; const t = Math.min(1, Math.max(0, now - from - 250) / 1100); paint(t); if (t < 1) requestAnimationFrame(go); }; requestAnimationFrame(go); }
+// it must land while the roof is still on screen, so the distance depends on where the roof is
+const far = () => Math.max(60, Math.min(260, $('f' + START).getBoundingClientRect().top + scrollY - 40)), still = matchMedia('(prefers-reduced-motion:reduce)');
+let reach = far(), at = -1, raf = 0;
+const goal = () => still.matches ? 1 : Math.max(0, Math.min(1, scrollY / reach));
+const tick = () => { raf = 0; const g = goal(); at = at < 0 || still.matches ? g : at + (g - at) * .14; if (Math.abs(g - at) < .004) at = g; paint(at); if (at !== g) raf = requestAnimationFrame(tick); };
+const wake = () => { if (!raf) raf = requestAnimationFrame(tick); };
+addEventListener('scroll', wake, { passive: true }); addEventListener('resize', () => { paint(1); reach = far(); wake(); paint(Math.max(0, at)); }); tick();
 }
