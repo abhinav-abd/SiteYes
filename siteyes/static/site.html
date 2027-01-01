@@ -6,7 +6,7 @@
 <title>SiteYes: get finished stages ready for payment</title>
 <meta name="description" content="SiteYes asks the project manager on Telegram if a floor is finished, collects the proof and tells your CRM team.">
 <link rel="stylesheet" href="/static/font.css">
-<link rel="icon" href="/static/icon.svg">
+<link rel="icon" href="/static/icon.svg"><link rel="apple-touch-icon" href="/static/icon.png">
 <style>
 :root{color-scheme:light;--orange:#ff6b2c;--green:#0f4a34;--deep:#0a2a1e;--concrete:#dddcd6;--pale:#f3f2ed;--ink:#0b1f17;--sky:var(--orange);--on:var(--ink)}
 *{box-sizing:border-box;min-width:0}
@@ -32,7 +32,7 @@ button:active,.btn:active{transform:translateY(3px)}
 .tower{right:0;top:0;width:60%;height:100%;overflow:visible}
 header{position:absolute;z-index:3;left:0;right:0;top:0;padding-top:22px}
 header .wrap{display:flex;gap:34px;align-items:center}
-.logo{font-weight:900;font-stretch:122%;font-size:26px;letter-spacing:-.04em;text-decoration:none}
+.logo{font-weight:900;font-stretch:122%;font-size:26px;letter-spacing:-.04em;text-decoration:none;white-space:nowrap;--yes:#fff}.logo svg{height:1.05em;width:auto;margin-right:.32em;vertical-align:-.16em;fill:currentColor}.logo .lt{fill:var(--yes,var(--orange))}.logo .ly{color:var(--yes,var(--orange))}@media(max-width:380px){.logo{font-size:22px}}.enter{white-space:nowrap}
 nav{display:flex;gap:24px}nav a{font-weight:650;font-size:17px;min-height:44px;display:flex;align-items:center;text-underline-offset:5px}
 .enter{margin-left:auto;background:var(--pale);color:var(--ink);font-weight:700;font-size:17px;min-height:44px;padding:0 18px;border-radius:4px;display:flex;align-items:center;text-decoration:none}.enter:hover{background:#fff}
 .in{position:relative;z-index:2;width:min(47%,560px);display:grid;gap:20px;justify-items:start;padding-block:96px 40px}
@@ -68,7 +68,7 @@ footer{background:var(--deep);color:var(--pale);padding-block:26px}footer .wrap{
 @media(max-width:820px) and (max-height:700px){.in{margin-top:150px}.tower{height:calc(52% - 30px)}}
 </style>
 <section class="hero">
- <header><div class="wrap"><a class="logo" href="/">SiteYes</a><nav><a href="#how">How it works</a><!--try--><a href="/sample">Try a sample</a><!--/try--></nav><!--in--><a class="enter" href="/login">Log in</a><!--/in--></div></header>
+ <header><div class="wrap"><a class="logo" href="/"><svg viewBox="0 0 44 34" aria-hidden="true"><path class="lt" d="M9 0h26q1 0 1.600 .8l6.900 9.300q1.200 3.400-2 3.900H2.500q-3.200-.5-2-3.900L7.400 .8Q8 0 9 0zM16.800 4.600l-2 2.200 5.400 5 9.300-7.800-1.900-2.300-7.300 6.100z"/><path d="M4.800 16h34.400q.8 0 1.300 .7l3.200 4.800q.7 2.500-1.700 2.500H2q-2.400 0-1.700-2.500l3.200-4.800q.5-.7 1.300-.7zM4.800 26h34.400q.8 0 1.300 .7l3.200 4.800q.7 2.500-1.700 2.500H2q-2.400 0-1.700-2.500l3.200-4.800q.5-.7 1.300-.7z"/></svg>Site<span class="ly">Yes</span></a><nav><a href="#how">How it works</a><!--try--><a href="/sample">Try a sample</a><!--/try--></nav><!--in--><a class="enter" href="/login">Log in</a><!--/in--></div></header>
  <svg class="city" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><circle class="sun" cx="1010" cy="330" r="250"/><g class="c1" id="c1"></g><g class="c2" id="c2"></g></svg>
  <svg class="tower" id="tower" viewBox="0 0 800 900" role="img" aria-label="A crane adds a floor to a tower under construction"></svg>
  <div class="wrap"><div class="in">

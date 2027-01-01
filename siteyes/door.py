@@ -11,7 +11,7 @@ WEB_ROLES = ("crm", "sales")
 NOBODY = generate_password_hash(secrets.token_hex(8))      # so a wrong email takes as long as a wrong password
 CSS = """:root{--deep:#0a2a1e;--ink:#0b1f17;--pale:#f3f2ed;--line:#cfcec6;--orange:#ff6b2c}*{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--orange);color:var(--ink);font:400 17px/1.45 Archivo,Arial,sans-serif}main{width:min(560px,100% - 32px);margin:5vh auto 40px;background:var(--pale);border-radius:8px;padding:clamp(22px,5vw,42px)}
-.logo{font-weight:900;font-stretch:120%;font-size:24px;letter-spacing:-.04em;text-decoration:none;display:inline-block;margin-bottom:26px}a{color:inherit;text-underline-offset:4px}
+.logo{font-weight:900;font-stretch:120%;font-size:24px;letter-spacing:-.04em;text-decoration:none;display:inline-block;margin-bottom:26px}.logo svg{height:1.05em;width:auto;margin-right:.32em;vertical-align:-.16em;fill:currentColor}.logo .lt{fill:var(--yes,var(--orange))}.logo .ly{color:var(--yes,var(--orange))}a{color:inherit;text-underline-offset:4px}
 h1{font-weight:850;font-stretch:120%;font-size:clamp(28px,6vw,38px);line-height:1;letter-spacing:-.025em;margin:0 0 14px}h2{font-size:20px;font-weight:800;font-stretch:112%;margin:34px 0 10px}p{margin:0 0 14px}
 form{display:grid;gap:14px;margin:18px 0}label{display:grid;gap:5px;font-weight:650}label small{font-weight:400;color:#55625b}input,select{font:inherit;border:2px solid var(--ink);background:#fff;border-radius:4px;min-height:52px;padding:0 12px;width:100%}
 button{font:750 18px Archivo,sans-serif;min-height:58px;padding:0 20px;border:0;border-radius:4px;background:var(--deep);color:#fff;cursor:pointer}.quiet{background:#dddcd6;color:var(--ink);min-height:44px;font-size:16px}
@@ -28,7 +28,7 @@ def mark(p):
 
 def page(title, body, status=200):
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{escape(title)}, SiteYes</title>'
-            f'<link rel="stylesheet" href="/static/font.css"><link rel="icon" href="/static/icon.svg"><style>{CSS}</style></head><body><main><a class="logo" href="/">SiteYes</a>{body}</main></body></html>'), status
+            f'<link rel="stylesheet" href="/static/font.css"><link rel="icon" href="/static/icon.svg"><link rel="apple-touch-icon" href="/static/icon.png"><style>{CSS}</style></head><body><main><a class="logo" href="/"><svg viewBox="0 0 44 34" aria-hidden="true"><path class="lt" d="M9 0h26q1 0 1.600 .8l6.900 9.300q1.200 3.400-2 3.900H2.500q-3.200-.5-2-3.900L7.400 .8Q8 0 9 0zM16.800 4.600l-2 2.200 5.400 5 9.300-7.800-1.900-2.300-7.300 6.100z"/><path d="M4.800 16h34.400q.8 0 1.300 .7l3.200 4.800q.7 2.500-1.700 2.500H2q-2.400 0-1.700-2.500l3.200-4.800q.5-.7 1.300-.7zM4.800 26h34.400q.8 0 1.300 .7l3.200 4.800q.7 2.500-1.700 2.500H2q-2.400 0-1.700-2.500l3.200-4.800q.5-.7 1.300-.7z"/></svg>Site<span class="ly">Yes</span></a>{body}</main></body></html>'), status
 
 def token():
     session.setdefault("csrf", secrets.token_hex(16))
