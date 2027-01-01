@@ -1,9 +1,11 @@
 """Telegram in and out. Long polling, so no public address is needed."""
 import os, re, secrets, time
 import requests
-from . import calls, db, excel, flats, flow, form, rules, talk
+from . import calls, db, events, excel, flats, flow, form, rules, talk
 
 held = {}   # chat id -> message that arrived before we knew which stage it was about
+HEARD, RIGHT = "I heard:\n", "\n\nIs this right?"
+answered = set()    # voice notes already confirmed, so a double tap counts once
 
 def api(method, files=None, **data):
     base, token = os.environ.get("TELEGRAM_API", "https://api.telegram.org"), os.environ.get("BOT_TOKEN", "")
@@ -59,6 +61,26 @@ def heard(m):
     if not data: raise flow.Refused("I could not open that recording. Please send it again.")
     return calls.transcribe(data, v.get("file_name") or "voice.ogg")
 
+def repeat(people, m):
+    """Says a voice note back before anything is done with it. One wrong word can turn a delay into a finished floor."""
+    chat = m["chat"]["id"]
+    try: text = heard(m)[:3000]
+    except flow.Refused as no: return api("sendMessage", chat_id=chat, text=str(no))
+    events.track(people[0]["ws"], "voice_heard")
+    quoted = m.get("reply_to_message", {}).get("message_id") or ""       # the message he was answering
+    api("sendMessage", chat_id=chat, text=HEARD + text + RIGHT, reply_markup={"inline_keyboard": [[{"text": "Yes", "callback_data": f"heard:{quoted}"}, {"text": "No", "callback_data": "misheard:"}]]})
+
+def confirmed(chat, what, quoted, message):
+    """He tapped Yes or No. The words come from the message itself, so this works after a restart too."""
+    mid, text, people = message.get("message_id"), message.get("text") or "", me(chat)
+    if not people or (chat, mid) in answered: return None
+    answered.add((chat, mid))
+    if not (text.startswith(HEARD) and text.endswith(RIGHT)): return api("sendMessage", chat_id=chat, text="That message is too old. Please say it again, or type it.")
+    words = text[len(HEARD):-len(RIGHT)]
+    events.track(people[0]["ws"], "voice_confirmed" if what == "heard" else "voice_rejected")
+    api("editMessageText", chat_id=chat, message_id=mid, text=f"You said:\n{words}" if what == "heard" else "Not used. Please type it, or send the voice note again.")
+    if what == "heard": return on_message({"chat": {"id": chat, "type": "private"}, "text": words, "spoken": True, **({"reply_to_message": {"message_id": int(quoted)}} if quoted.isdigit() else {})})
+
 def me(chat): return db.rows("SELECT * FROM people WHERE chat_id=?", chat)
 
 def stages(people, role, where):
@@ -79,7 +101,7 @@ def start(chat, code):
     p = db.row("SELECT * FROM people WHERE id=?", p["id"])
     work = db.row("SELECT name FROM workspaces WHERE id=?", p["ws"])["name"]
     if p["role"] != "manager": return talk.tell(p, f"Hi {p['name']}. You will get {work} alerts here. When I ask you to call the project manager, reply with a voice note or a short text and I will log the call.")
-    talk.tell(p, f"Hi {p['name']}. You are the contact for {work} on SiteYes. I will ask you here when a floor is due. You can also tell me about a delay at any time, like: 1 week delay.\nNot you? Tell your CRM team.")
+    talk.tell(p, f"Hi {p['name']}. You are the contact for {work} on SiteYes. I will ask you here when a floor is due. You can also tell me about a delay at any time, like: 1 week delay.{' You can type or send a voice note in Hindi, Marathi or English.' if calls.can_hear() else ''}\nNot you? Tell your CRM team.")
     for q, s in stages([p], "manager", "status='manager'"):
         if talk.contact(s)["id"] == p["id"]:
             db.run("UPDATE stages SET question=NULL WHERE id=? AND question LIKE 'Not delivered%'", s["id"])
@@ -111,18 +133,15 @@ def on_message(m):
     chat = m["chat"]["id"]
     if m["chat"].get("type") != "private": return None
     text = (m.get("text") or m.get("caption") or "").strip()
-    if text.startswith("/start"): return start(chat, text[6:].strip())
+    if text.startswith("/start") and not m.get("spoken"): return start(chat, text[6:].strip())
     people = me(chat)
     if not people: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
-    if (m.get("voice") or m.get("audio")) and calls.can_hear() and any(p["role"] == "manager" and p["step"] in form.STEPS for p in people):
-        try: text = heard(m)[:1000]
-        except flow.Refused as no: return api("sendMessage", chat_id=chat, text=str(no))
-        m = {k: v for k, v in m.items() if k not in ("voice", "audio")} | {"text": text}       # heard once, so it is words from here on
+    to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
+    if (m.get("voice") or m.get("audio")) and (to_call or m.get("reply_to_message") or any(p["role"] == "manager" for p in people)): return repeat(people, m)       # it comes back as words when he taps Yes
     if any(form.typed(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
     if re.search(r"\.(xlsx|csv|xls)$", (m.get("document") or {}).get("file_name") or "", re.I) and any(p["role"] == "manager" for p in people): return plan(people, m)
     quoted = m.get("reply_to_message", {}).get("message_id")
     asked = quoted and db.row("SELECT * FROM messages WHERE tg_id=? AND person_id IN (%s)" % ",".join(str(p["id"]) for p in people), quoted)
-    to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
     # an answer to one of our messages belongs to the person and stage that message was for
     if asked and (p := next(x for x in people if x["id"] == asked["person_id"])) and asked["stage_id"]:
         s = db.row("SELECT * FROM stages WHERE id=?", asked["stage_id"])
@@ -137,7 +156,7 @@ def on_message(m):
             if len(owed) == 1 or (owed := [x for x in owed if x[0]["step"] == "cert" and x[0]["stage_id"] == x[1]["id"]] or owed) and len(owed) == 1: return take(*owed[0], m, text)
             return pick(chat, m, owed, "Which stage is this certificate for?")
         ahead = stages(people, "manager", "status IN ('planned','draft','blocked')")
-        news = m.get("photo") or m.get("document") or m.get("voice") or m.get("audio") or rules.read(text)[0]
+        news = m.get("photo") or m.get("document") or m.get("spoken") or rules.read(text)[0]
         if not ahead or not news: return api("sendMessage", chat_id=chat, text="Nothing is waiting for you. To report a delay early, type it here, like: 1 week delay.")
         same = chat not in held and talk.talking(ahead, text)       # still the same conversation, so do not ask
         return take(*same, m, text) if same else pick(chat, m, ahead, "Which stage is this about?")
@@ -148,10 +167,8 @@ def on_message(m):
 def note(p, s, m, text):
     """Someone from the CRM team tells us about their call."""
     try:
-        voice = bool(m.get("voice") or m.get("audio"))
-        words = heard(m) if voice else text
         old = s["plan"]
-        s, summary = calls.log(s, p["name"], words, voice)
+        s, summary = calls.log(s, p["name"], text, bool(m.get("spoken")))
         new = {"planned": f" New date {db.nice(s['plan'])}, was {db.nice(old)}." if s["plan"] != old else "", "blocked": " Marked as blocked."}.get(s["status"], " I will wait 1 more day for a reply.")
         talk.tell(p, f"Logged the call about {flow.title(s)}:\n{summary}\n{new.strip()}", s, talk.press(s, (("Undo", "unlog"),)))
     except flow.Refused as no: talk.tell(p, str(no), s)
@@ -159,9 +176,6 @@ def note(p, s, m, text):
 def take(p, s, m, text):
     doc, photo, kind = m.get("document"), m.get("photo"), ((m.get("document") or {}).get("mime_type") or "")
     photos, file = [], None
-    if m.get("voice") or m.get("audio"):
-        try: text = heard(m)[:1000]
-        except flow.Refused as no: return talk.tell(p, str(no), s)
     cert = re.search(r"cert|praman|प्रमाण", text, re.I) or (p["step"] == "cert" and p["stage_id"] == s["id"] and not s["cert_file"] and not m.get("media_group_id"))       # we just asked for it
     if (photo or kind.startswith("image/")) and not cert:       # a picture is a site photo, unless we asked for the certificate or its caption says so
         fid = photo[-1]["file_id"] if photo else doc["file_id"]
@@ -191,6 +205,7 @@ def on_button(cb):
     api("answerCallbackQuery", callback_query_id=cb["id"])
     chat = cb["message"]["chat"]["id"]
     what, _, sid = cb.get("data", "").partition(":")
+    if what in ("heard", "misheard"): return confirmed(chat, what, sid, cb["message"])
     s = sid.isdigit() and db.row("SELECT * FROM stages WHERE id=?", int(sid))
     mine = [p for p in me(chat) if s and p["ws"] == s["ws"]]
     p = next((p for p in mine if p["role"] == "manager" and p["id"] in [x["id"] for x in flow.people(s["ws"], "manager", s["tower"])]), None)

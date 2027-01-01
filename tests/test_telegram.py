@@ -20,9 +20,15 @@ def tg(ws, monkeypatch):
             many = [{"message": {**base, "photo": [{"file_id": f"ph{i}"}], **({"caption": text} if i == 0 and text else {}), **k}} for i in range(photos)]
             telegram.handle(many or [{"message": {**base, **({"text": text} if text and "document" not in k else {"caption": text}), **k}}])
         def tap(self, chat, data): telegram.handle([{"callback_query": {"id": "1", "data": data, "message": {"chat": {"id": chat}}}}])
+        def voice(self, chat, yes=True, **k):
+            """A voice note, and his answer to "Is this right?"."""
+            self.msg(chat, voice={"file_id": "v", "file_size": 9}, **k)
+            d = self.out[-1][1]; button = d["reply_markup"]["inline_keyboard"][0][0 if yes else 1]["callback_data"]
+            self.last = {"id": "1", "data": button, "message": {"chat": {"id": chat}, "message_id": T.n, "text": d["text"]}}
+            telegram.handle([{"callback_query": self.last}])
         def said(self, chat): return [d["text"] for m, d in self.out if m == "sendMessage" and d["chat_id"] == chat]
     t = T(); t.out = []
-    telegram.held.clear()
+    telegram.held.clear(); telegram.answered.clear()
     monkeypatch.setattr(telegram, "api", t.api)
     monkeypatch.setattr(telegram, "save", lambda f, ext="jpg": f"{f}.{ext}")
     monkeypatch.setattr(talk, "send", telegram.send)
@@ -183,7 +189,7 @@ def test_old_buttons_do_nothing_once_the_stage_moved_on(tg, ws, sid):
 
 def test_details_can_be_a_voice_note(tg, ws, sid, monkeypatch):
     monkeypatch.setenv("SPEECH_KEY", "k"); monkeypatch.setattr(telegram, "fetch", lambda f: b"x"); monkeypatch.setattr(calls, "transcribe", lambda d, n: "steel ka truck nahi aaya")
-    ask(ws, sid); tg.msg(1, "3 days more"); tg.msg(1, voice={"file_id": "v", "file_size": 9})
+    ask(ws, sid); tg.msg(1, "3 days more"); tg.voice(1)
     assert flow.last_delay(sid)["words"] == "steel ka truck nahi aaya" and flow.last_delay(sid)["kind"] == "material"
 
 def test_a_new_date_after_the_reason_question_still_counts_as_a_new_date(tg, ws, sid):
@@ -257,7 +263,7 @@ def test_call_is_logged_from_a_voice_note(tg, ws, sid, monkeypatch):
     alerted(tg, ws, sid); tg.msg(5, voice={"file_id": "v", "file_size": 9}); assert "type it" in tg.said(5)[-1]
     monkeypatch.setenv("SPEECH_KEY", "k"); monkeypatch.setattr(telegram, "fetch", lambda f: b"ogg")
     monkeypatch.setattr(calls, "transcribe", lambda data, name: "labour nahi hai, kaam band hai")
-    tg.msg(5, voice={"file_id": "v", "file_size": 9})
+    tg.voice(5)
     assert status(ws, sid) == "blocked" and db.row("SELECT voice FROM calls")["voice"] == 1
     tg.msg(5, voice={"file_id": "v", "file_size": 20_000_000}); assert len(db.rows("SELECT 1 FROM calls")) == 1
 

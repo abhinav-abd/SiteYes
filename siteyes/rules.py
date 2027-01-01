@@ -12,26 +12,45 @@ NUM = {"ek": 1, "one": 1, "do": 2, "don": 2, "two": 2, "teen": 3, "tin": 3, "thr
        "six": 6, "chhe": 6, "saat": 7, "saath": 7, "seven": 7, "dus": 10, "das": 10, "ten": 10}
 DEVA = {"हो गया": " ho gaya ", "झाले": " zale ", "झालं": " zale ", "पूरा": " pura ", "नहीं": " nahi ", "नाही": " nahi ", "कल": " kal ", "उद्या": " udya ",
         "काल": " kaal ", "आज": " aaj ", "परसों": " parso ", "परवा": " parwa ", "होगा": " hoga ", "होईल": " hoil ", "जाएगा": " jayega ", "जायेगा": " jayega ",
-        "दिन": " din ", "दिवस": " divas ", "बंद": " band ", "सीमेंट": " cement ", "स्टील": " steel ", "ड्रॉइंग": " drawing ", "मटेरियल": " material ", "लेबर": " labour ", "देरी": " delay ", "डिले": " delay ", "हफ्ते": " hafte ", "हफ्ता": " hafta ", "एक ": " ek ", "रुका": " ruka ", "बाकी": " baki "}
+        "दिन": " din ", "दिवस": " divas ", "बंद": " band ", "सीमेंट": " cement ", "स्टील": " steel ", "ड्रॉइंग": " drawing ", "मटेरियल": " material ", "लेबर": " labour ", "देरी": " delay ", "डिले": " delay ", "हफ्ते": " hafte ", "हफ्ता": " hafta ", "एक ": " ek ", "रुका": " ruka ", "बाकी": " baki ",
+        "हो गई": " ho gaya ", "हो गए": " ho gaya ", "झाली": " zale ", "झाला": " zale ", "पूर्ण": " pura ", "खत्म": " khatam ", "ख़त्म": " khatam ", "तैयार": " ready ", "तयार": " ready ",
+        "शुरू": " shuru ", "शुरु": " shuru ", "सुरू": " shuru ", "चालू": " chalu ", "तक": " tak ", "पर्यंत": " tak ", "होगी": " hoga ", "जाएगी": " jayega ", "जायेगी": " jayega ", "लगेगा": " lagega ", "लगेंगे": " lagenge ",
+        "लेट": " late ", "उशीर": " ushir ", "मजदूर": " labour ", "मज़दूर": " labour ", "कामगार": " labour ", "ड्राइंग": " drawing ", "और": " aur ", "आणि": " ani ", "फिर": " phir ", "आठवड": " week ", "हफ़्ते": " hafte ", "सप्ताह": " week ", "अगले": " agle "}
+# the same month or weekday, however it is spelt. Longest first, so that no name is cut in half
+DEVA_DATE = {"जनवरी": "jan", "जानेवारी": "jan", "फरवरी": "feb", "फ़रवरी": "feb", "फेब्रुवारी": "feb", "मार्च": "mar", "अप्रैल": "apr", "एप्रिल": "apr", "मई": "may", "जून": "jun", "जुलाई": "jul", "जुलै": "jul", "अगस्त": "aug", "ऑगस्ट": "aug",
+             "सितंबर": "sep", "सितम्बर": "sep", "सप्टेंबर": "sep", "अक्टूबर": "oct", "अक्तूबर": "oct", "ऑक्टोबर": "oct", "नवंबर": "nov", "नवम्बर": "nov", "नोव्हेंबर": "nov", "दिसंबर": "dec", "दिसम्बर": "dec", "डिसेंबर": "dec",
+             "सोमवार": "somvar", "मंगलवार": "mangalvar", "मंगळवार": "mangalvar", "बुधवार": "budhvar", "गुरुवार": "guruvar", "गुरूवार": "guruvar", "शुक्रवार": "shukravar", "शनिवार": "shanivar", "रविवार": "ravivar", "इतवार": "ravivar",
+             "तारीख": "tarikh", "तारखे": "tarikh", "दो": "do", "दोन": "don", "तीन": "teen", "चार": "char", "पांच": "panch", "पाँच": "panch", "पाच": "panch", "दस": "das", "दहा": "das"}
 
 NOT = r"\b(not|nahi|nahin|nai|nahiye|n't|isn'?t|baki|baaki|pending|incomplete|adhura|half|remaining|abhi tak)\b"
-BLOCK = r"\b(block(ed)?|stuck|stopped|ruka|ruk gaya|band|shortage|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike|(drawings?|material|labou?r|steel|cement|approval) (abhi |ka |ki |ke )?(problem|issue|late|pending|not|nahi|nahin|delay(ed)?|baki)|(problem|issue) (hai|with|of))\b"
+BLOCK = r"\b(block(ed)?|stuck|stopped|ruka|ruk gaya|band|shortage|(approve|approval) nahi|(ka |ke )?wait kar|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike|(drawings?|material|labou?r|steel|cement|approval) (abhi |ka |ki |ke )?(problem|issue|late|pending|not|nahi|nahin|delay(ed)?|baki)|(problem|issue) (hai|with|of))\b"
 LENGTH = r"\b(\d+|ek|do|don|teen|tin|char|one|two|three|four) ?(day|din|divas|week|haft)"
 LATE = r"\b(delay(ed)?|late|postponed?|extend(ed)?|shift(ed)?|deri|ushir)\b"
 DONE = r"\b(done|finished|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho chuka|zal[ea]|jhal[ea]|zhal[ea]|pura|poora|cast hua|cast (yesterday|today|on)|casted|over|khatam|ready)\b"
 FUTURE = r"\b(will|hoga|hogi|ho ?jaye?ga|hojayega|jayega|jaega|hoil|hou jail|karenge|tak|by|expected|lagega|lagenge|more|next|udya|tomorrow|in \d+)\b"
 
+_MON = "|".join(MONTHS)
+ORDINAL = {w: i + 1 for i, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split())}
+ORDINAL |= {"thirtieth": 30, "thirty first": 31} | {f"twenty {w}": 20 + n for w, n in list(ORDINAL.items())[:9]}
+LETTER = r"[\u0900-\u0963\u0970-\u097f]"       # a Devanagari letter or sign, without its digits or full stop
+
 def clean(text):
     text = re.sub(r"\s*\n\s*", ", ", (text or "").strip()).lower().replace("’", "'")
-    for k, v in DEVA.items():
-        text = text.replace(k, v)
+    text = re.sub(r"[०-९]", lambda m: str(int(m[0])), text).replace("।", ".")
+    for k, v in sorted(DEVA_DATE.items(), key=lambda x: -len(x[0])):
+        text = re.sub(rf"(?<!{LETTER}){k}(?!{LETTER})" if v in NUM else k, f" {v} ", text)
+    for k, v in DEVA.items():       # whole short words only: "प्लेट" (plate) is not "लेट" (late)
+        text = re.sub(rf"(?<!{LETTER}){k}" + (rf"(?!{LETTER})" if len(k) < 5 and v != " din " else ""), v, text)
+    text = re.sub(r"\b(\d{1,2})(st|nd|rd|th) (?:of )?(?=" + _MON + r")|\b(\d{1,2}) of (?=" + _MON + ")", lambda m: (m[1] or m[3]) + " ", text)       # "10th of January"
+    text = re.sub(r"\b(" + "|".join(sorted(ORDINAL, key=len, reverse=True)).replace(" ", "[ -]") + r") (?:of )?(?=" + _MON + ")", lambda m: f"{ORDINAL[m[1].replace('-', ' ')]} ", text)       # "tenth of January", but "fifth floor" stays
     return re.sub(r"\s+", " ", text).strip()
 
 START = r"\b(resum\w*|restart\w*|start(s|ed|ing)?|begin\w*|began|shuru|suru|chalu)\b"
 ENDS = r"\b(end(s|ing)?|finish\w*|complet\w*|done|ready|slab|cast\w*|ho ?ja\w*|ho ?gaya|pura|poora|khatam|zal[ea])\b"
 
 GOING = r"\b(already|still) (working|going|started)|\bwork (is )?(going|on)\b|\b(kaam|kam) (chalu|chal)"
-_DAY = r"\b(\d{1,2}(st|nd|rd|th)?[ \-]*(" + "|".join(MONTHS) + r")[a-z]*([ ,]+\d{4})?|(" + "|".join(MONTHS) + r")[a-z]* \d{1,2}|\d{4}-\d\d-\d\d|\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?)\b"
+_NTH = r"\b(\d{1,2})(?:st|nd|rd|th)? ?(?:tarikh|tareekh|taarikh|tarik)\w*"
+_DAY = r"\b(\d{1,2} ?(?:tarikh|tareekh|taarikh|tarik)\w*|\d{1,2}(st|nd|rd|th)?[ \-]*(" + "|".join(MONTHS) + r")[a-z]*([ ,]+\d{4})?|(" + "|".join(MONTHS) + r")[a-z]* \d{1,2}|\d{4}-\d\d-\d\d|\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?)\b"
 
 def only_date(text):
     """Nothing but a date or a length of time, like "5 Jan tak" or "3 days"."""
@@ -80,6 +99,8 @@ def find_date(text, future):
     if m := re.search(r"\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b", text):
         d, mon, y = m.groups()
         return _make(int(y) + (2000 if int(y) < 100 else 0), int(mon), int(d)) if y else _near(int(d), int(mon), future)
+    if m := re.search(_NTH, text):
+        return _month_day(int(m[1]), future)
     if "day before yesterday" in text: return now - timedelta(days=2)
     if re.search(r"\b(day after tomorrow|parso|parson|parwa)\b", text): return now + timedelta(days=2 * sign)
     if re.search(r"\b(tomorrow|udya)\b", text): return now + timedelta(days=1)
@@ -101,6 +122,15 @@ def _make(y, m, d):
         return date(y, m, d)
     except ValueError:
         return None
+
+def _month_day(d, future):
+    """"20 tarikh": the next 20th, or the last one for finished work."""
+    first = db.today().replace(day=1)
+    for n in range(0, 4):
+        month = (first.year * 12 + first.month - 1) + (n if future else -n)
+        found = _make(month // 12, month % 12 + 1, d)
+        if found and (found >= db.today() if future else found <= db.today()): return found
+    return None
 
 def _near(d, m, future):
     now = db.today()
@@ -130,6 +160,7 @@ def read(text, hint=None):
         when = find_date(end, True)
         return ("later", when) if when or unfinished or hint == "when" or re.search(FUTURE, t) else (None, None)
     if re.search(DONE, t): return "finished", find_date(end, False)
+    if re.search(LENGTH, t) and not re.search(r"\b(ago|pehle|pahle|back|before)\b", t): return "later", find_date(end, True)       # a bare "1 week" is how long it still needs
     if when := find_date(end, False):
         if when < db.today() - timedelta(days=180): when = find_date(end, True)       # "7 Jan" typed in December is next month
         return "finished" if when <= db.today() else "later", when
