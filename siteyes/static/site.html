@@ -47,15 +47,21 @@ header .wrap{display:flex;gap:34px;align-items:center}
 .bar{stroke:#7c3a1f;stroke-width:3.2;fill:none}.rail{stroke:#0a2a1e;stroke-width:1.8;fill:none}
 dialog{border:0;border-radius:8px;padding:30px;width:min(620px,calc(100% - 32px));max-height:calc(100svh - 32px);overflow:auto;background:var(--pale);color:var(--ink)}dialog::backdrop{background:rgba(0,0,0,.55)}dialog:target{display:block}
 dialog h2{font-size:28px;padding-right:44px;margin-bottom:16px}.x{position:absolute;top:18px;right:16px;width:44px;height:44px;display:grid;place-items:center}.x svg{width:24px;fill:none;stroke:currentColor;stroke-width:3}
-#how[open]{display:flex;flex-direction:column;height:min(660px,calc(100svh - 32px))}.now{font-weight:750;font-stretch:106%;font-size:19px;line-height:1.25;margin-bottom:10px;min-height:1.25em}
-.who{list-style:none;margin:0 0 10px;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:6px}.who li{font-size:14.5px;line-height:1.25;padding:8px 10px;border-radius:6px;border:2px solid rgba(11,31,23,.18);color:#4a564f;transition:background .3s,color .3s}.who b{display:block;font-size:16px;color:inherit}.who .on{background:var(--deep);border-color:var(--deep);color:#fff}
-.chat .app{background:#fff;border:2px solid var(--deep);border-radius:6px;font-weight:700;display:grid;gap:2px;justify-items:start}.app small{font-size:14px;font-weight:400;color:#4a564f}.tap{margin-top:6px;background:var(--deep);color:#fff;font-weight:750;padding:8px 16px;border-radius:4px}.play .tap{animation:tap 1.1s .5s both}@keyframes tap{45%{transform:none;box-shadow:0 0 0 0 rgba(255,107,44,.9)}60%{transform:scale(.93);background:var(--orange);color:var(--ink)}100%{transform:none;box-shadow:0 0 0 12px rgba(255,107,44,0)}}
-#chat{flex:1;overflow:auto;align-content:start;background:var(--concrete);border-radius:8px;padding:12px;margin-bottom:14px}#chat time{justify-self:center;background:none;padding:2px 0;font-size:15px;font-weight:650;color:#3d4a43}#chat .me.dots,#chat .dots{display:flex;gap:5px;padding:14px 15px}.dots i{width:7px;height:7px;border-radius:50%;background:#7d8a83;animation:dot 1s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}@keyframes dot{30%{opacity:.25;transform:translateY(-3px)}60%{opacity:1;transform:none}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#how[open]{display:flex;flex-direction:column;height:min(700px,calc(100svh - 32px))}.now{font-weight:800;font-stretch:112%;font-size:22px;line-height:1.15;min-height:2.3em;padding-right:44px;margin-bottom:10px;display:flex;align-items:center}
+.who{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}.who button{display:block;text-align:left;min-height:50px;padding:6px 12px;font:400 15px/1.25 Archivo,sans-serif;border:2px solid rgba(11,31,23,.18);border-radius:6px;color:#4a564f}.who b{display:block;font-size:16px}.who .on{background:var(--deep);border-color:var(--deep);color:#fff}
+.pane{flex:1;min-height:0;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;margin-bottom:12px;border:1px solid rgba(11,31,23,.2)}.bar{display:flex;align-items:center;gap:10px;min-height:50px;padding:6px 14px;background:#fff;font-size:14px;line-height:1.2;color:#5b6a62}.bar b{display:block;font-size:17px;color:var(--ink)}.bar svg{width:22px;margin-right:-4px;fill:none;stroke:var(--ink);stroke-width:2.500;stroke-linecap:round}.bar img{border-radius:50%}.bar .busy{color:#2481cc}
+#pcrm .bar{background:var(--orange)}.list{flex:1;overflow:auto;background:var(--concrete);padding:12px;display:grid;gap:8px;align-content:start}.card{background:#fff;border-radius:8px;border-left:0;padding:12px 14px;font-size:16px;line-height:1.35;display:grid;justify-items:start}.card small{font-size:14px;color:#4a564f}.card>b{font-size:20px;font-weight:850;font-stretch:115%}.late{background:#ffe3ae}.ok{background:#cdeedd}
+.tap{margin-top:8px;background:var(--deep);color:#fff;font-weight:750;padding:9px 16px;border-radius:4px}.play .tap{animation:tap 1.1s .5s both}@keyframes tap{45%{transform:none}60%{transform:scale(.93);background:var(--orange);color:var(--ink)}100%{transform:none}}
+.type{display:flex;gap:8px;align-items:center;background:#f2ede3;padding:6px 8px}.type span{flex:1;background:#fff;border-radius:20px;padding:8px 14px;font-size:15px;line-height:1.3;color:#7a857f;white-space:nowrap;overflow:hidden}.type .on{color:var(--ink)}.type i{width:38px;height:38px;border-radius:50%;background:#2ba36a;display:grid;place-items:center}.type svg{width:21px;fill:none;stroke:#fff;stroke-width:2.200;stroke-linecap:round}
 .early{font-size:16px;color:#4a564f;margin-top:16px}
-.chat{display:grid;gap:6px;justify-items:start;font-size:16px}
-.chat>*{background:#fff;padding:10px 15px;border-radius:14px 14px 14px 3px;max-width:min(400px,92%)}.chat .crm{background:var(--deep);color:#fff;border-radius:6px}.crm small{display:block;font-size:14px;color:#b9d6c8}
-.chat .me{justify-self:end;background:#d8f3e4;border-radius:14px 14px 3px 14px}.chat div.me{padding:7px}.play>*{animation:say .3s both}@keyframes say{from{opacity:0;transform:translateY(10px)}}
-div.me p{padding:7px 8px 2px}.pics{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;width:250px;max-width:100%}.pics svg{display:block;width:100%;border-radius:8px}
+.chat{flex:1;overflow:auto;display:grid;gap:6px;align-content:start;justify-items:start;background:#e9e2d4 url(/static/wall.svg);padding:10px;font-size:16px;line-height:1.35}
+.chat>p,.q>p,.chat .me{background:#fff;color:#111b16;padding:7px 10px 6px 12px;border-radius:12px 12px 12px 3px;max-width:86%;box-shadow:0 1px 1px rgba(0,0,0,.14)}.chat .me{justify-self:end;background:#dcf8c9;border-radius:12px 12px 3px 12px}.q{max-width:92%;display:grid;gap:4px}.q>p{max-width:none}
+.at{float:right;margin:5px 0 0 10px;font-size:12.5px;line-height:1.2;color:#68766e}.me .at::after{content:"";display:inline-block;width:16px;height:9px;margin-left:4px;background:url(/static/ticks.svg) center/contain no-repeat}
+.chat time{justify-self:center;background:rgba(60,72,60,.55);color:#fff;font-size:14px;font-weight:650;border-radius:12px;padding:2px 11px}.keys{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.keys span{background:rgba(60,82,66,.62);color:#fff;font-weight:650;font-size:15px;text-align:center;padding:7px 6px;border-radius:7px}
+.chat div.me{padding:4px}.chat div.me p{padding:5px 6px 2px 8px}.pics{display:grid;grid-template-columns:repeat(2,1fr);gap:3px;width:100%;min-width:184px}.pics svg{display:block;width:100%;border-radius:6px}.pics svg:first-child{border-top-left-radius:9px}
+.dots{display:flex;gap:5px;padding:13px 14px!important}.dots i{width:7px;height:7px;border-radius:50%;background:#7d8a83;animation:dot 1s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}@keyframes dot{30%{opacity:.25;transform:translateY(-3px)}60%{opacity:1;transform:none}}
+.play [data-n]{animation:say .25s both}@keyframes say{from{opacity:0;transform:translateY(10px)}}
 details{border-top:1px solid rgba(11,31,23,.35)}details:last-child{border-bottom:1px solid rgba(11,31,23,.35)}
 summary{cursor:pointer;list-style:none;padding:15px 0;font-weight:700;font-size:19px;display:flex;justify-content:space-between;gap:20px;align-items:center}summary::-webkit-details-marker{display:none}
 summary::after{content:"";flex:none;width:16px;height:16px;background:linear-gradient(currentColor 0 0) center/16px 3px no-repeat,linear-gradient(currentColor 0 0) center/3px 16px no-repeat;transition:rotate .25s}details[open] summary::after{rotate:45deg}
@@ -64,8 +70,9 @@ details p{padding:0 40px 16px 0;font-size:17px}
  .hero{align-items:flex-end}.tower{width:100%;height:calc(100svh - 318px);top:66px}
  .in{width:100%;background:var(--pale);padding:18px 16px 4px;border-radius:6px;gap:10px;margin:150px 0 12px}h1{font-size:29px}.lede{font-size:16.5px;line-height:1.38}.wrap{width:calc(100% - 24px)}.more{gap:0 18px}.more a{font-size:16px}
 .begin{width:100%}.begin .btn{flex:1 1 auto;min-width:max-content;min-height:54px;padding:0 9px;font-size:16px;white-space:nowrap}
- dialog{padding:18px 16px;width:calc(100% - 20px);max-height:calc(100svh - 20px)}dialog h2{font-size:21px;padding-right:40px;margin-bottom:10px}.x{top:8px;right:8px}#how[open]{height:calc(100svh - 20px);max-height:640px}.now{font-size:17px;margin-bottom:8px;min-height:2.5em}#how .begin{flex-wrap:nowrap}#how .begin>*{flex:1 1 auto;min-height:52px;min-width:0;padding:0 8px;font-size:16px}#chat{padding:10px;margin-bottom:10px;font-size:15.5px}.chat{gap:5px}.chat{gap:5px}.chat>*{padding:7px 13px}.pics{width:210px}
+ dialog{padding:18px 16px;width:calc(100% - 20px);max-height:calc(100svh - 20px)}dialog h2{font-size:21px;padding-right:40px;margin-bottom:10px}.x{top:8px;right:8px}#how[open]{height:calc(100svh - 20px);max-height:680px}.now{font-size:19px;margin-bottom:8px}.who{margin-bottom:8px}.pane{margin-bottom:10px}#how .begin{flex-wrap:nowrap}#how .begin>*{flex:1 1 auto;min-height:50px;min-width:0;padding:0 8px;font-size:16px}
 }
+@media(max-width:345px){#how .begin>*{font-size:14.5px;padding:0 4px}.who button{padding:6px 8px;font-size:14px}.keys span{font-size:13.5px;padding:7px 2px}}
 @media(max-width:820px) and (max-height:620px){.in{margin-top:96px}}
 </style>
 <section class="hero">
@@ -80,25 +87,29 @@ details p{padding:0 40px 16px 0;font-size:17px}
  </div></div>
 </section>
 <dialog id="how" aria-labelledby="h1how"><a class="x" href="#" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></a>
- <h2 id="h1how">SiteYes does the chasing for you</h2>
- <ol class="who"><li class="on" id="wcrm"><b>Asha</b>CRM team, in SiteYes</li><li id="wpm"><b>Dev</b>Project manager, on Telegram</li></ol>
+ <h2 class="sr" id="h1how">How SiteYes works</h2>
  <p class="now" id="now">Your CRM team asks about a stage</p>
- <div class="chat" id="chat" role="log" tabindex="0" aria-label="A sample story with the CRM team and the project manager">
+ <div class="who"><button type="button" class="on" id="wcrm"><b>Asha</b>CRM team</button><button type="button" id="wpm"><b>Dev</b>Project manager</button></div>
+ <section class="pane" id="pcrm" aria-label="What Asha sees in SiteYes"><div class="bar"><b>SiteYes</b></div><div class="list">
+  <div class="card" data-n="0" data-now="Your CRM team asks about a stage"><small>10 Jan</small><b>Tower B</b>7th floor slab<span class="tap">Ask Dev</span></div>
+  <div class="card late" data-n="5" data-now="The date moves and your CRM team is told"><small>10 Jan</small>Tower B, 7th floor slab is delayed. Was 10 Jan, now 15 Jan.</div>
+  <div class="card ok" data-n="10" data-now="Your CRM team gets the answer with proof"><small>15 Jan</small>Tower B, 7th floor slab is ready for demand. ₹1.9 cr from 18 flats is waiting.</div>
+  <div class="card" data-n="11" data-now="Your CRM team raises the demand"><small>15 Jan</small>4 photos and the certificate<span class="tap">Mark as raised</span></div>
+ </div></section>
+ <section class="pane" id="ppm" aria-label="What Dev sees on Telegram"><div class="bar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><img src="/static/icon.svg" alt="" width="34" height="34"><div><b>SiteYes</b><span id="doing">bot</span></div></div>
+ <div class="chat">
   <time>10 Jan</time>
-  <div class="app" data-who="crm" data-now="Your CRM team asks about a stage"><small>Asha, CRM team</small>Tower B, 7th floor slab<span class="tap">Ask Dev</span></div>
-  <p data-who="pm" data-now="SiteYes asks until the answer is clear">Is Tower B, 7th floor slab finished?</p>
-  <p class="me">labour kam hai, time lagega</p>
-  <p>When will it finish?</p>
-  <p class="me">15 tak ho jayega</p>
-  <p class="crm" data-who="crm" data-now="It moves the date and tells your CRM team"><small>To Asha, CRM team</small>Tower B, 7th floor slab is delayed. Was 10 Jan, now 15 Jan.</p>
-  <time>15 Jan, 9:00</time>
-  <p data-who="pm" data-now="It comes back by itself on the new date">Is Tower B, 7th floor slab finished?</p>
-  <div class="me"><div class="pics" id="pics"></div><p>ho gaya, kal cast hua</p></div>
-  <p data-now="It collects the photos and the certificate">Got the photos. Last thing: send the architect’s certificate, as a PDF or a photo.</p>
-  <p class="me">AC-042.pdf</p>
-  <p class="crm" data-who="crm" data-now="Your CRM team gets the answer with proof"><small>To Asha, CRM team</small>Tower B, 7th floor slab is ready for demand. ₹1.9 cr from 18 flats is waiting.</p>
-  <div class="app" data-now="Your CRM team checks the proof and raises the demand"><small>Asha, CRM team</small>Photos and certificate checked<span class="tap">Mark as raised</span></div>
+  <div class="q" data-n="1" data-now="SiteYes asks your manager on Telegram"><p>Is Tower B, 7th floor slab finished?<small class="at">10:02</small></p><div class="keys"><span>Finished</span><span>Not yet</span><span>Blocked</span></div></div>
+  <p class="me" data-n="2">labour kam hai, time lagega<small class="at">10:05</small></p>
+  <p data-n="3" data-now="SiteYes asks until the answer is clear">When will it finish?<small class="at">10:05</small></p>
+  <p class="me" data-n="4">15 tak ho jayega<small class="at">10:06</small></p>
+  <time data-n="6" data-now="It comes back by itself on the new date">15 Jan</time>
+  <div class="q" data-n="7" data-now="It comes back by itself on the new date"><p>Is Tower B, 7th floor slab finished?<small class="at">9:00</small></p><div class="keys"><span>Finished</span><span>Not yet</span><span>Blocked</span></div></div>
+  <div class="me" data-n="8" data-box="4 photos"><div class="pics" id="pics"></div><p>ho gaya, kal cast hua<small class="at">9:12</small></p></div>
+  <p data-n="8.5" data-now="It collects the photos and the certificate">Got the photos. Last thing: send the architect’s certificate, as a PDF or a photo.<small class="at">9:12</small></p>
+  <p class="me" data-n="9">AC-042.pdf<small class="at">9:20</small></p>
  </div>
+ <div class="type" aria-hidden="true"><span id="box">Message</span><i><svg viewBox="0 0 24 24"><path d="M12 4a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3zM6 12a6 6 0 0 0 12 0M12 18v3"/></svg></i></div></section>
  <div class="begin"><!--start--><a class="btn main" href="/signup">Start your project</a><!--/start--><button class="alt" type="button" id="again">Play again</button></div>
 </dialog>
 <dialog id="ask" aria-labelledby="h1ask"><a class="x" href="#" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></a>

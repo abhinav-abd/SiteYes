@@ -49,25 +49,38 @@ $('pics').innerHTML = [
 ].map((x, i) => `<svg viewBox="0 0 60 50" role="img" aria-label="${['Slab from above', 'Column steel', 'Supports below', 'Tower from outside'][i]}">${x}</svg>`).join('');
 
 // ---- "How it works" and "Questions" open on top of the page, so the page itself never scrolls ----
-// The story plays like a real chat: dots while someone types, then the message. Without this script, or with reduced motion, it is all there at once.
-const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, chat = $('chat'), lines = [...chat.children], dots = document.createElement('p'); let timer = 0;
-dots.innerHTML = '<i></i><i></i><i></i>'; dots.setAttribute('aria-hidden', 'true');
-const turn = (x) => { if (x.dataset.who) for (const w of ['crm', 'pm']) $('w' + w).classList.toggle('on', x.dataset.who === w); if (x.dataset.now) $('now').textContent = x.dataset.now; };      // whose turn it is
-const say = (x) => { x.hidden = false; turn(x); chat.scrollTop = chat.scrollHeight; };
-const stop = () => { clearTimeout(timer); dots.remove(); };
-const finish = () => { stop(); lines.forEach(say);  $('again').textContent = 'Play again'; };
+// The story plays like a real chat on two screens: what the CRM team sees, and the project manager's phone.
+// Without this script, or with reduced motion, it is all there at once.
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, how = $('how'), dots = document.createElement('p'); let timer = 0;
+const lines = [...how.querySelectorAll('[data-n]')].sort((a, b) => a.dataset.n - b.dataset.n), pane = (x) => x.closest('.pane').id.slice(1);
+dots.innerHTML = '<i></i><i></i><i></i>'; dots.className = 'dots'; dots.setAttribute('aria-hidden', 'true');
+const look = (who) => { for (const w of ['crm', 'pm']) { $('p' + w).hidden = w !== who; $('w' + w).classList.toggle('on', w === who); $('w' + w).setAttribute('aria-pressed', w === who); } };
+const end = (x) => { x.scrollTop = x.scrollHeight; };
+const field = (text) => { $('box').textContent = text || 'Message'; $('box').classList.toggle('on', !!text); };
+const say = (x) => { x.hidden = false; if (x.dataset.now) $('now').textContent = x.dataset.now; end(x.parentElement); };
+const stop = () => { clearTimeout(timer); dots.remove(); field(''); $('doing').textContent = 'bot'; $('doing').className = ''; };
+const finish = () => { stop(); for (const x of lines) say(x); $('again').textContent = 'Play again'; };
 const play = () => {
-  stop(); if (calm) { finish(); chat.scrollTop = 0; return; }
-  lines.forEach((x) => { x.hidden = true; }); chat.classList.add('play'); turn(lines[1]); $('again').textContent = 'Show all';
+  if (calm) { finish(); look('pm'); return; }
+  stop(); lines.forEach((x) => { x.hidden = true; }); how.classList.add('play'); $('again').textContent = 'Show all'; $('now').textContent = lines[0].dataset.now; look('crm');
+  const wait = (ms, go) => { timer = setTimeout(go, ms); };
   const next = (n) => {
-    if (n === lines.length) return finish();
-    const x = lines[n], day = x.tagName === 'TIME', crm = x.matches('.crm,.app'), last = lines[n - 1], wait = last && last.matches('.app') ? 1500 : 600, then = (ms) => { timer = setTimeout(() => { dots.remove(); say(x); next(n + 1); }, ms); };
-    if (day) return then(n ? 2200 : 200);      // the days in between
-    if (crm) return then(n === 1 ? 300 : 1300);
-    timer = setTimeout(() => { dots.className = x.classList.contains('me') ? 'me dots' : 'dots'; x.before(dots); chat.scrollTop = chat.scrollHeight; then(x.classList.contains('me') ? 1300 : 800); }, wait);
+    if (n === lines.length) return wait(1500, finish);
+    const x = lines[n], who = pane(x), moved = n && pane(lines[n - 1]) !== who, show = () => { stop(); say(x); next(n + 1); };
+    if (moved) return wait(1900, () => { look(who); end(x.parentElement); if (x.dataset.now) $('now').textContent = x.dataset.now; wait(500, () => turn(x, show)); });      // time to read, then the other screen
+    wait(n ? 700 : 300, () => turn(x, show));
+  };
+  const turn = (x, show) => {
+    if (x.matches('.card,time')) return wait(x.matches('.card') ? 300 : 900, show);
+    if (!x.matches('.me')) { x.before(dots); $('doing').textContent = 'typing…'; $('doing').className = 'busy'; end(x.parentElement); return wait(900, show); }
+    const text = x.dataset.box || x.firstChild.textContent; let k = 0;      // he types it in the message box, then sends it
+    const key = () => { field(text.slice(0, ++k)); wait(k < text.length ? 45 : 450, k < text.length ? key : show); }; key();
   };
   next(0);
 };
+$('wcrm').onclick = () => { finish(); look('crm'); $('now').textContent = 'What your CRM team sees'; };
+$('wpm').onclick = () => { finish(); look('pm'); $('now').textContent = 'What your project manager sees'; };
+look('crm');
 $('again').onclick = () => $('again').textContent === 'Show all' ? finish() : play();
 document.querySelectorAll('.more a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); $(a.hash.slice(1)).showModal(); if (a.hash === '#how') play(); }));
 document.querySelectorAll('dialog').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('.x')) { e.preventDefault(); d.close(); } }));
