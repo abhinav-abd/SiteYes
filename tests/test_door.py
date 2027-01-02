@@ -20,7 +20,7 @@ class Browser:
 
 @pytest.fixture
 def asha(app):
-    b = Browser(app); r = b.signup(); assert "People on Green Acres" in r.text
+    b = Browser(app); r = b.signup(); assert "People<small>Green Acres</small>" in r.text
     return b
 
 def test_every_page_needs_a_login_except_the_public_ones(app):
