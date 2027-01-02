@@ -3,7 +3,7 @@ After the call, someone from the CRM team types what was said, or sends a voice 
 import json, os, subprocess, sys, threading
 from pathlib import Path
 import requests
-from . import agent, checks, db, events, flow, hear, llm, mail, rules, talk
+from . import agent, checks, daily, db, events, flow, hear, llm, mail, rules, talk
 from .flow import Refused, act, title
 
 AUDIO = {"ogg", "oga", "mp3", "m4a", "mp4", "wav", "webm", "aac", "flac", "opus", "amr", "3gp"}
@@ -102,7 +102,7 @@ def undo(s, who):
     if p: talk.tell(p, f"{who} took back the note about {title(s)}. The planned date is {db.nice(s['plan'])}.", s)
     return s
 
-def log(s, who, words, voice=False):
+def log(s, who, words, voice=False, quiet=False):
     """Save the call, update the stage and tell the project manager what was noted. Returns (stage, summary)."""
     words = (words or "").strip()[:8000]
     if not checks.has_words(words): raise Refused("Type what was said on the call.")
@@ -122,8 +122,24 @@ def log(s, who, words, voice=False):
     if c["action"] == "move_date": sent = mail.queue(s, "DELAYED", flow.last_delay(sid), "Call: " + c["summary"])
     elif c["action"] == "blocked": sent = mail.queue(s, "BLOCKED", {"kind": flow.last_delay(sid)["kind"]}, "Call: " + c["summary"])
     db.run("UPDATE calls SET undo=? WHERE id=?", json.dumps({"was": was, "now": picture(s), "delay": delay, "mail": sent}), call)
-    p = talk.contact(s)
+    p = None if quiet else talk.contact(s)
     if p:
         need = rules.missing(len(flow.photos(s)), flow.cert_ok(s)) if c["action"] == "will_send" and s["status"] == "manager" else ""
         talk.tell(p, f"{who} noted this from your call about {title(s)}:\n{c['summary']}" + (f"\nPlease send {need} here." if need else "") + "\nIf that is wrong, reply here.", s)
     return s, c["summary"]
+
+def also(s):
+    """The other stages where the same project manager has not replied. One call often settles them all."""
+    p = talk.contact(s)
+    return [x for x in db.rows("SELECT * FROM stages WHERE ws=? AND status='manager' AND alerted IS NOT NULL AND id<>? ORDER BY plan, id", s["ws"], s["id"]) if p and (talk.contact(x) or {}).get("id") == p["id"]]
+
+def log_all(found, who, words, voice=False):
+    """The same note for several stages. He gets one message about it. Returns the stages it was saved on."""
+    done = []
+    for s in found:
+        try: done.append(log(s, who, words, voice, quiet=True))
+        except Refused:
+            if len(found) == 1 or not checks.has_words(words): raise
+    if done and (p := talk.contact(done[0][0])):
+        talk.tell(p, f"{who} noted this from your call about {len(done)} stages:\n{done[0][1]}\n\n{daily.names([s for s, _ in done])}\n\nIf that is wrong, reply here.")
+    return done

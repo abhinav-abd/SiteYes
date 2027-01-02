@@ -1,7 +1,7 @@
 """Telegram in and out. Long polling, so no public address is needed."""
 import os, re, secrets, time
 import requests
-from . import calls, db, events, excel, flats, flow, form, rules, talk
+from . import calls, daily, db, events, excel, flats, flow, form, rules, talk
 
 held = {}   # chat id -> message that arrived before we knew which stage it was about
 HEARD, RIGHT = "I heard:\n", "\n\nIs this right?"
@@ -101,11 +101,10 @@ def start(chat, code):
     p = db.row("SELECT * FROM people WHERE id=?", p["id"])
     work = db.row("SELECT name FROM workspaces WHERE id=?", p["ws"])["name"]
     if p["role"] != "manager": return talk.tell(p, f"Hi {p['name']}. You will get {work} alerts here. When I ask you to call the project manager, reply with a voice note or a short text and I will log the call.")
-    talk.tell(p, f"Hi {p['name']}. You are the contact for {work} on SiteYes. I will ask you here when a floor is due. You can also tell me about a delay at any time, like: 1 week delay.{' You can type or send a voice note in Hindi, Marathi or English.' if calls.can_hear() else ''}\nNot you? Tell your CRM team.")
-    for q, s in stages([p], "manager", "status='manager'"):
-        if talk.contact(s)["id"] == p["id"]:
-            db.run("UPDATE stages SET question=NULL WHERE id=? AND question LIKE 'Not delivered%'", s["id"])
-            talk.announce(s)
+    talk.tell(p, f"Hi {p['name']}. You are the contact for {work} on SiteYes. I will ask you here when a stage is due. You can also tell me about a delay at any time, like: 1 week delay.{' You can type or send a voice note in Hindi, Marathi or English.' if calls.can_hear() else ''}\nNot you? Tell your CRM team.")
+    found = daily.waiting(p)
+    for s in found: db.run("UPDATE stages SET question=NULL WHERE id=? AND question LIKE 'Not delivered%'", s["id"])
+    if found: daily.ask(p, found)
 
 def plan(people, m):
     """The project manager sends his plan as an Excel file. Same rules as the website's upload, and the CRM team can undo it there."""
@@ -126,7 +125,12 @@ def plan(people, m):
 def pick(chat, m, options, word):
     first = chat not in held
     held.setdefault(chat, []).append(m)
-    if first: api("sendMessage", chat_id=chat, text=word, reply_markup={"inline_keyboard": [[{"text": flow.title(s), "callback_data": f"pick:{s['id']}"}] for _, s in options[:8]]})
+    both = []       # one call often covers every stage of one project manager
+    if options[0][0]["role"] == "crm":
+        for _, s in options:
+            n, who = len(calls.also(s)) + 1, talk.contact(s)
+            if n > 1 and who["id"] not in [x[0] for x in both]: both.append((who["id"], f"All {n} stages with {who['name']}", s["id"]))
+    if first: api("sendMessage", chat_id=chat, text=word, reply_markup={"inline_keyboard": [[{"text": t, "callback_data": f"pickall:{sid}"}] for _, t, sid in both[:3]] + [[{"text": flow.title(s), "callback_data": f"pick:{s['id']}"}] for _, s in options[:8]]})
 
 def on_message(m):
     """Returns (person, stage id, text) when a project manager's reply needs settling."""
@@ -206,6 +210,9 @@ def on_button(cb):
     chat = cb["message"]["chat"]["id"]
     what, _, sid = cb.get("data", "").partition(":")
     if what in ("heard", "misheard"): return confirmed(chat, what, sid, cb["message"])
+    if what == "go":
+        p = next((p for p in me(chat) if p["role"] == "manager" and str(p["id"]) == sid), None)
+        return daily.begin(p) if p else api("sendMessage", chat_id=chat, text="That request is not open for you.")
     s = sid.isdigit() and db.row("SELECT * FROM stages WHERE id=?", int(sid))
     mine = [p for p in me(chat) if s and p["ws"] == s["ws"]]
     p = next((p for p in mine if p["role"] == "manager" and p["id"] in [x["id"] for x in flow.people(s["ws"], "manager", s["tower"])]), None)
@@ -218,11 +225,19 @@ def on_button(cb):
             if p: done.append(take(p, now, m, words))
             else: note(crm, now, m, words)
         return [d for d in done if isinstance(d, tuple)]
+    if what == "pickall" and crm:
+        for m in held.pop(chat, []):
+            try:
+                done = calls.log_all([x for x in [s, *calls.also(s)] if x["status"] in calls.OPEN], crm["name"], (m.get("text") or m.get("caption") or "").strip(), bool(m.get("spoken")))
+                talk.tell(crm, f"Logged the call about {len(done)} stages:\n{done[0][1]}\n\n{daily.names([x for x, _ in done])}\n\nTo change one, open it in SiteYes.")
+            except flow.Refused as no: talk.tell(crm, str(no))
+        return None
     if what == "unlog" and crm:
         try: s = calls.undo(s, crm["name"])
         except flow.Refused as no: return talk.tell(crm, str(no), s)
         return talk.tell(crm, f"Undone. {flow.title(s)} is back to {db.nice(s['plan'])}.", s)
     if not p: return api("sendMessage", chat_id=chat, text="That request is not open for you.")
+    if what == "later": return daily.later(p, s["id"])
     talk.tap(p, s, what)
     if what.startswith(form.TAPS):       # show his ticks on the same message. An answered question loses its buttons
         now = flow.stage(s["ws"], s["id"])
@@ -249,6 +264,10 @@ def handle(updates):
             talk.tell(p, str(no))
         except Exception as e:
             print("Could not choose a next step:", type(e).__name__, flush=True)
+    for chat in {(u.get("message") or (u.get("callback_query") or {}).get("message") or {}).get("chat", {}).get("id") for u in updates}:
+        for p in db.rows("SELECT * FROM people WHERE chat_id=? AND run IS NOT NULL", chat) if chat else []:
+            try: daily.go_on(p)
+            except Exception as e: print("Could not go on:", type(e).__name__, flush=True)
 
 def poll(stop=lambda: False):
     offset = 0
