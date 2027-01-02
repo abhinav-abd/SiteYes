@@ -6,7 +6,7 @@ from .flow import Refused
 
 # A mobile number the way people write it: 98200 11111, 098200 11111, +91 98200-11111. Another country needs its + code.
 PHONE = r"((\+?91|0)[ \-]*)?[6-9]([ \-]*[0-9]){9}|\+(?!91)[1-9]([ \-]*[0-9]){7,14}"
-PHONE_HELP = "Give a 10 digit mobile number, like 98200 11111. For another country, start with + and its code."
+PHONE_HELP = "Give a 10 digit mobile number, like 98200 11111. For another country, change +91 to its code."
 EMAIL = r"[a-z0-9_%+'-]+(\.[a-z0-9_%+'-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}"
 
 def tidy(text): return " ".join("".join(c for c in str(text or "") if unicodedata.category(c) not in ("Cc", "Cf") or c in "\t\n\u200c\u200d").split())
@@ -37,6 +37,12 @@ def phone(text):
     digits = re.sub(r"\D", "", found)
     if found.startswith("+") and not digits.startswith("91"): return "+" + digits
     return f"+91 {digits[-10:-5]} {digits[-5:]}"
+
+def phone_with(code, number):
+    """The two boxes together: the country code, +91 unless changed, and the number."""
+    code, number = re.sub(r"[\s+]", "", str(code or "")) or "91", str(number or "").strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,3}", code, re.A): raise Refused("Check the country code. It should look like +91.")
+    return phone(number if code == "91" or number.startswith("+") else f"+{code}{number.lstrip('0')}")
 
 def phone_ok(text):
     try: return bool(phone(text))

@@ -57,7 +57,7 @@ def init():
     with connect() as con:
         con.execute("PRAGMA journal_mode=WAL")
         con.executescript(SCHEMA)
-        for table, column in (("stages", "quiet_since"), ("stages", "done_on"), ("stages", "ask_key"), ("people", "phone"), ("people", "tgcode"), ("calls", "undo"), ("stages", "draft"), ("stages", "units"), ("stages", "picked"), ("stages", "plan_name"), ("workspaces", "cert"), ("delays", "restart"), ("workspaces", "crm_email"), ("workspaces", "mail_new"), ("workspaces", "mail_code")):
+        for table, column in (("stages", "quiet_since"), ("stages", "done_on"), ("stages", "ask_key"), ("people", "phone"), ("people", "tgcode"), ("people", "run"), ("calls", "undo"), ("stages", "draft"), ("stages", "units"), ("stages", "picked"), ("stages", "plan_name"), ("workspaces", "cert"), ("delays", "restart"), ("workspaces", "crm_email"), ("workspaces", "mail_new"), ("workspaces", "mail_code")):
             if column not in [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]: con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
         # the full price of the flats, and the share of it that this stage may ask for. amount is the demand
         for column in ("price", "share"):

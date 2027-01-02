@@ -1,7 +1,7 @@
 """The whole flow over a fake Telegram."""
 from datetime import timedelta
 import pytest
-from siteyes import calls, db, flow, talk, telegram
+from siteyes import calls, daily, db, flow, talk, telegram
 
 @pytest.fixture
 def tg(ws, monkeypatch):
@@ -251,7 +251,7 @@ def test_silence_for_one_day_alerts_the_crm_team_once(tg, ws, sid, monkeypatch):
     tg.msg(1, "ok sir"); assert not flow.stage(ws, sid)["alerted"], "any reply stops the alert"
 
 def alerted(tg, ws, sid):
-    ask(ws, sid); quiet(sid, 25); talk.daily(flow.stage(ws, sid), db.today().isoformat())
+    ask(ws, sid); quiet(sid, 25); todo = {"ask": [], "remind": [], "call": []}; talk.due(flow.stage(ws, sid), db.today().isoformat(), todo); daily.nobody(talk.contact(flow.stage(ws, sid)), todo["call"])
 
 def test_call_is_logged_from_telegram_text(tg, ws, sid):
     alerted(tg, ws, sid); tg.msg(5, "Spoke to Dev. Drawings late, slab will finish in 5 days")

@@ -29,7 +29,7 @@ def contact(s):
 
 def press(s, buttons): return [(t, f"{d}:{s['id']}") for t, d in buttons]
 
-def announce(s, intro=""):
+def announce(s, intro="", later=False):
     """Ask the project manager. Records it when he cannot be reached."""
     p = contact(s)
     if p and p["step"] in form.STEPS: step(p, None)       # a new question replaces the open one
@@ -39,6 +39,7 @@ def announce(s, intro=""):
         question, buttons = rules.next_question(len(flow.photos(s)), flow.cert_ok(s), s["done_on"], s["name"])
         text = f"{start}{title(s)}: {question}"
     else: text, buttons = f"{start}Is {title(s)} finished?\n{when}", (("Finished", "fin"), ("Not finished", "when"), ("Blocked", "why"))
+    if later: buttons = (*buttons, ("Later", "later"))
     if p and (p["chat_id"] or sample(s["ws"])):
         if tell(p, text, s, press(s, buttons)): return True
         why = f"{p['name']} could not be reached on Telegram"
@@ -47,10 +48,10 @@ def announce(s, intro=""):
     flow.log(s["ws"], s["id"], "SiteYes", "not delivered", why)
     return False
 
-def alert(s, text):
+def alert(s, text, **about):
     """Tell the CRM team on Telegram, if they joined it. The website shows it either way."""
     for p in flow.people(s["ws"], "crm"):
-        if p["chat_id"]: tell(p, text, s)
+        if p["chat_id"]: tell(p, text, about.get("about", s))
 
 def said(p, s, text, photos=0):
     db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,at) VALUES(?,?,?,1,?,?,?)", p["ws"], p["id"], s["id"], text[:1000], photos, db.stamp())
@@ -160,7 +161,7 @@ def carry_out(p, s, choice):
             d, why = form.sofar(s), flow.cause(choice["words"])
             form.put(s, kind=form.kinds(d.get("kind"), why), words=form.words(d.get("words"), choice["words"] if why else ""), restart=rules.restart(choice["words"]) or d.get("restart"))
             return form.ask(p, s)
-        tell(p, choice["question"], s, press(s, choice.get("buttons") or ()))
+        tell(p, choice["question"], s, press(s, (*(choice.get("buttons") or ()), *((("Later", "later"),) if daily.more(p) else ()))))
     elif kind == "move_date":
         old, before, d, latest = s["plan"], same_delay(s), form.sofar(s), choice.get("words") or ""
         words = choice.get("why") or latest
@@ -203,21 +204,37 @@ def clock():
     backup.daily()
     flow.sweep()
     real = "SELECT s.* FROM stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0 AND "
+    todo = {"ask": [], "remind": [], "call": []}
     for s in db.rows(real + "s.status='planned' AND s.ask_on<=?", day) + db.rows(real + "s.status='manager'"):
-        try: daily(s, day)
+        try: due(s, day, todo)
         except Exception as e: print("Stage", s["id"], "skipped:", type(e).__name__, flush=True)     # one bad stage must not stop the rest
+    people = {}
+    for what, found in todo.items():
+        for s in found:
+            p = contact(s)
+            people.setdefault(p and p["id"], (p, {"ask": [], "remind": [], "call": []}))[1][what].append(s)
+    for p, mine in people.values():
+        try:
+            reached = daily.ask(p, mine["remind"] + mine["ask"], "Reminder:" if mine["remind"] and not mine["ask"] else "") if mine["ask"] or mine["remind"] else []
+            for s in mine["remind"]:
+                if s in reached: flow.log(s["ws"], s["id"], "SiteYes", "reminded", p["name"])
+            if mine["call"]: daily.nobody(p, mine["call"])
+        except Exception as e: print("Daily message failed:", type(e).__name__, flush=True)
 
-def daily(s, day):
+def due(s, day, todo):
+    """What this stage needs today. The messages go out together, one for each project manager."""
     if s["status"] == "planned":
-        if s["locked"]: announce(act(s["ws"], s["id"], "siteyes", "ask"))
+        if s["locked"]: todo["ask"].append(act(s["ws"], s["id"], "siteyes", "ask"))
         else: act(s["ws"], s["id"], "siteyes", "remind_me")
         return
     since = datetime.strptime(s["quiet_since"], "%Y-%m-%d %H:%M").replace(tzinfo=db.IST)
     p = contact(s)
     if since.date() < db.today() and s["reminded"] != day:
         db.run("UPDATE stages SET reminded=? WHERE id=?", day, s["id"])
-        if announce(s, "Reminder:"): flow.log(s["ws"], s["id"], "SiteYes", "reminded", p["name"])
-    if not s["alerted"] and db.now() - since >= timedelta(hours=flow.QUIET_HOURS): nobody(s, p)
+        todo["remind"].append(s)
+    if not s["alerted"] and db.now() - since >= timedelta(hours=flow.QUIET_HOURS):
+        nobody(s, p)
+        todo["call"].append(s)
 
 def nobody(s, p):
     """One day without a reply: the CRM team should call."""
@@ -226,6 +243,5 @@ def nobody(s, p):
     flow.log(s["ws"], s["id"], "SiteYes", "no reply", f"No reply from {name} for 1 day")
     events.track(s["ws"], "no_reply")
     mail.queue(s, "NO REPLY", note=f"No reply from {name} for 1 day. Please call{' ' + p['phone'] if p and p['phone'] else ''}")
-    alert(s, f"No reply from {name} for 1 day about {title(s)}.{money(s)}\nPlease call{' ' + p['phone'] if p and p['phone'] else ''}. After the call, reply to this message with a voice note or a short text. I will log it and update the stage.")
 
-from . import agent, flats, form   # last, because they use this module
+from . import agent, daily, flats, form   # last, because they use this module

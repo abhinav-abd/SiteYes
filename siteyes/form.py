@@ -1,7 +1,7 @@
 """A delay, one question at a time: the reason, when work starts again, when it finishes. It needs no AI.
 Before a finish date is known the answers wait in the stage's draft. After that they live on the delay itself."""
 import json, re
-from . import db, events, flats, flow, rules, talk
+from . import daily, db, events, flats, flow, rules, talk
 from .flow import title
 
 STEPS = ("cause", "restart", "finish", "change", "confirm", "more")       # what he was asked last. "more" means nothing is open, but he may add details
@@ -65,7 +65,7 @@ def ask(p, s, lead=""):
     if not finish: return put_question(p, s, "finish", lead)
     if restart and restart != "now" and restart > finish: return put_question(p, s, "finish", f"Work starts {db.nice(restart)}, but the planned finish is {db.nice(finish)}.")
     talk.step(p, "confirm", s["id"])
-    talk.tell(p, f"Noted: {title(s)}, new date {db.nice(finish)}.\nReason: {flow.causes(d['kind']).lower()}.\n{starts(restart) + chr(10) if restart else ''}The CRM team can see it, and I will ask you again on {db.nice(finish)}. To add details, type them here.",
+    talk.tell(p, f"Noted: {title(s)}, new date {db.nice(finish)}.\nReason: {flow.causes(d['kind']).lower()}.\n{starts(restart) + chr(10) if restart else ''}The CRM team can see it, and I will ask you again on {db.nice(finish)}.{'' if daily.more(p) else ' To add details, type them here.'}",
               s, talk.press(s, CHECK))
 
 def alert(s):
