@@ -81,7 +81,9 @@ def confirmed(chat, what, quoted, message):
     api("editMessageText", chat_id=chat, message_id=mid, text=f"You said:\n{words}" if what == "heard" else "Not used. Please type it, or send the voice note again.")
     if what == "heard": return on_message({"chat": {"id": chat, "type": "private"}, "text": words, "spoken": True, **({"reply_to_message": {"message_id": int(quoted)}} if quoted.isdigit() else {})})
 
-def me(chat): return db.rows("SELECT * FROM people WHERE chat_id=?", chat)
+def me(chat):
+    """Everyone on this phone. One phone can be two project managers, so whoever we talked to last comes first."""
+    return db.rows("SELECT * FROM people WHERE chat_id=? ORDER BY (SELECT MAX(id) FROM messages WHERE person_id=people.id) DESC, id", chat)
 
 def stages(people, role, where):
     """(person, stage) pairs this chat may answer about, soonest first."""
@@ -141,13 +143,13 @@ def on_message(m):
     text = (m.get("text") or m.get("caption") or "").strip()
     if text.startswith("/start") and not m.get("spoken"): return start(chat, text[6:].strip())
     people = me(chat)
+    talking = next((p for p in people if p["role"] == "manager"), None)      # what he types answers the question he was asked last
     if not people: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
     to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
     if (m.get("voice") or m.get("audio")) and (to_call or m.get("reply_to_message") or any(p["role"] == "manager" for p in people)): return repeat(people, m)       # it comes back as words when he taps Yes
     done = finished_lately(people, text)
     if not m.get("photo") and not m.get("document"):
-        for p in people:
-            if p["role"] == "manager" and (s := talk.disputed(p, text)): return talk.dispute(p, s, text) and None
+        if talking and (s := talk.disputed(talking, text)): return talk.dispute(talking, s, text) and None
         others = stages(people, "manager", "status IN ('manager','planned','draft','blocked')")
         named = done and talk.named([done], text) and not talk.named(others, text)        # "7th floor pura nahi hua" is about the 7th, whatever we talked about last
         if done and (named or not any(s["status"] == "manager" for _, s in others)) and (named or not any(p["step"] in form.STEPS[:4] for p in people)):
@@ -159,7 +161,7 @@ def on_message(m):
                 talk.tell(done[0], f"{flow.title(done[1])} is marked as finished. Is it not finished after all?", done[1], talk.press(done[1], (("Not finished", "pick"), ("It is finished", "drop"))))
                 return None
     if (other := elsewhere(people, m, text)) is not None: return other or None
-    if any(form.typed(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
+    if talking and not quoted_other(people, talking, m) and not m.get("photo") and not m.get("document") and form.typed(talking, text): return None
     if re.search(r"\.(xlsx|csv|xls)$", (m.get("document") or {}).get("file_name") or "", re.I) and any(p["role"] == "manager" for p in people): return plan(people, m)
     quoted = m.get("reply_to_message", {}).get("message_id")
     asked = quoted and db.row("SELECT * FROM messages WHERE tg_id=? AND person_id IN (%s)" % ",".join(str(p["id"]) for p in people), quoted)
@@ -197,6 +199,11 @@ def finished_lately(people, text):
         last = p["role"] == "manager" and db.row("SELECT stage_id, at FROM messages WHERE person_id=? AND stage_id IS NOT NULL ORDER BY id DESC LIMIT 1", p["id"])
         s = last and last["at"] >= talk.ago(3 * 24 * 60) and db.row("SELECT * FROM stages WHERE id=? AND status IN ('crm','raised')", last["stage_id"])
         if s and (talk.named([(p, s)], text) is None or talk.named([(p, s)], text)): return p, s
+
+def quoted_other(people, talking, m):
+    """He answers an older message that was for someone else on this phone."""
+    q = m.get("reply_to_message", {}).get("message_id")
+    return bool(q and db.row("SELECT 1 FROM messages WHERE tg_id=? AND person_id<>? AND person_id IN (%s)" % ",".join(str(p["id"]) for p in people), q, talking["id"]))
 
 thanked = {}        # chat id -> when we last said the photos are in, so an album gets one answer
 

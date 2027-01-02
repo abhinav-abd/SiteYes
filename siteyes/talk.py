@@ -62,7 +62,7 @@ def announce(s, intro="", later=False):
             reached(s, p)
             return True
         why = f"{p['name']} could not be reached on Telegram"
-    else: why = f"{p['name']} has not joined Telegram yet" if p else "no project manager is added"
+    else: why = f"{p['name']} has not joined Telegram yet" if p else "No project manager was added yet"
     db.run("UPDATE stages SET question=? WHERE id=?", f"Not delivered: {why}.", s["id"])
     flow.log(s["ws"], s["id"], "SiteYes", "not delivered", why)
     return False
@@ -215,7 +215,7 @@ def carry_out(p, s, choice):
         now = flow.last_delay(sid)
         if now["restart"] and now["restart"] != "now" and now["restart"] > s["plan"]: form.put(s, restart=None)       # an old start date that no longer fits
         now = flow.last_delay(sid)
-        alert(s, " ".join(x for x in (f"{title(s)} is delayed. Was {db.nice(old)}, now {db.nice(s['plan'])}.", form.words(now["words"]) or flow.causes(now["kind"]), form.starts(now["restart"])) if x))
+        alert(s, " ".join(x for x in (f"{title(s)} is delayed. Was {db.nice(old)}, now {db.nice(s['plan'])}.", (form.words(now["words"]) or flow.causes(now["kind"])).rstrip(". ") + "." if now["words"] or now["kind"] else "", form.starts(now["restart"])) if x))
         mail.queue(s, "DELAYED", now, latest or words)
         form.ask(p, s, f"Noted: {title(s)}, new date {db.nice(s['plan'])}. The CRM team can see it, and I will ask you again on that day.")
     elif kind == "ready":
