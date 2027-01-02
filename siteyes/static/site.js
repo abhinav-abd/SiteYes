@@ -42,12 +42,15 @@ const office = () => {
     + box(a - .12, y - .12, h, b - a + .24, d + .24, .14, 'slL', 'slR', 'slT') + line('bar2', [-2.2, 2.65, h + .14], [-2.2, 2.65, h + .75]);
 };
 const from = P(-2.2, 2.65, 3.25).split(',').map(Number), [mx, my] = P(4.1, 2.1, (START + ADD) * H).split(',').map(Number);      // her antenna, and where he stands
-$('tower').innerHTML = `<style>.oL{fill:#0f4a34}.oR{fill:#17694a}.oI{fill:#fff0c9}.oW{fill:#ffd98a}.oG{fill:#8fb0b5}.oD{fill:#b7603a}.oT{fill:#d9825a}.oN{font:800 27px Archivo,sans-serif;fill:#fff}.bar2{stroke:#0a2a1e;stroke-width:4}.link{fill:none;stroke:#0a2a1e;stroke-width:4;stroke-dasharray:3 11;stroke-linecap:round}.say text{font:750 31px Archivo,sans-serif;text-anchor:middle}.gd{fill:#d3d1c8}.yes .gd{fill:#1d5f46}.gd{transition:fill .7s}.hL{fill:#0f4a34}.hR{fill:#17694a}.kL{fill:#8e4526}.kR{fill:#b7603a}</style>
+$('tower').innerHTML = `<style>.oL{fill:#0f4a34}.oR{fill:#17694a}.oI{fill:#fff0c9}.oW{fill:#ffd98a}.oG{fill:#8fb0b5}.oD{fill:#b7603a}.oT{fill:#d9825a}.oN{font:800 27px Archivo,sans-serif;fill:#fff}.bar2{stroke:#0a2a1e;stroke-width:4}.link{fill:none;stroke:#0a2a1e;stroke-width:4;stroke-dasharray:3 11;stroke-linecap:round}.rs{font:800 22px Archivo,sans-serif;text-anchor:middle;fill:#0f4a34}.say text{font:750 31px Archivo,sans-serif;text-anchor:middle}.gd{fill:#d3d1c8}.yes .gd{fill:#1d5f46}.gd{transition:fill .7s}.hL{fill:#0f4a34}.hR{fill:#17694a}.kL{fill:#8e4526}.kR{fill:#b7603a}</style>
 <path class="steel" d="${jib}M640 10L668 -40L745 34M668 -40L200 10"/><rect x="700" y="34" width="42" height="40" fill="#b9b7ae"/>
 <g id="cam"><path class="steel" d="${lattice(650, -900, 560, 34, 40)}"/>${ground}${office()}${Array.from({ length: START + ADD }, (_, i) => `<g class="fl" id="f${i}">${floor(i)}<g id="d${i}">${i >= START - 1 ? deck(i + 1) : ''}</g></g>`).join('')}</g><path class="hook" id="hook"/>
 <path class="link" id="link"/><circle id="dot" r="8" fill="#0a2a1e"/>
 <g class="say" id="up" opacity="0"><rect x="-84" y="-29" width="168" height="54" rx="27" fill="#fff" stroke="#0a2a1e" stroke-width="3"/><text y="9" fill="#0b1f17">Finished?</text></g>
-<g class="say" id="down" opacity="0"><rect x="-62" y="-29" width="124" height="54" rx="27" fill="#0f4a34"/><path d="M-42 -3l9 9 16 -17" fill="none" stroke="#8ff0b8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><text x="19" y="9" fill="#fff">Yes</text></g>`;
+<g class="say" id="down" opacity="0"><rect x="-62" y="-29" width="124" height="54" rx="27" fill="#0f4a34"/><path d="M-42 -3l9 9 16 -17" fill="none" stroke="#8ff0b8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><text x="19" y="9" fill="#fff">Yes</text></g>
+${[0, 1, 2, 3, 4, 5, 6].map((k) => `<g id="n${k}" opacity="0">${k === 2 || k === 5 ? '<rect x="-40" y="-20" width="80" height="40" rx="3" fill="#fff" stroke="#0a2a1e" stroke-width="2.500"/><path d="M-32 -8H8M-32 3H-4M8 11q6 -9 11 -1t12 -3" fill="none" stroke="#2f7fb8" stroke-width="3" stroke-linecap="round"/>' : '<rect x="-36" y="-19" width="72" height="38" rx="3" fill="#8fdcae" stroke="#0a2a1e" stroke-width="2.500"/><circle r="13" fill="#d8f7e3"/><text y="8" class="rs">₹</text>'}</g>`).join('')}
+<g class="say" id="raised" opacity="0"><rect x="-122" y="-29" width="244" height="54" rx="27" fill="#fff" stroke="#0a2a1e" stroke-width="3"/><text y="9" fill="#0b1f17">Demand raised</text></g>
+<g class="say" id="paid" opacity="0"><rect x="-134" y="-29" width="268" height="54" rx="27" fill="#0f4a34" stroke="#fff" stroke-width="3"/><text y="9" fill="#fff">₹1.9 cr credited</text></g>`;
 $('f' + (START + ADD - 1)).classList.add('wait');
 
 // ---- far city ----
@@ -114,12 +117,15 @@ const paint = (t) => {
 const wire = $('link'), still = matchMedia('(prefers-reduced-motion:reduce)').matches, smooth = (a, b, t) => ease(Math.max(0, Math.min(1, (t - a) / (b - a))));
 const string = (t) => { const y = my + lift - 66 + (1 - ease(t)) * -HANG; wire.setAttribute('d', `M${from[0]} ${from[1] + lift}C${from[0] - 90} ${from[1] + lift - 170} ${from[0]} ${y - 190} ${mx - 20} ${y}`); $('dot').setAttribute('cx', from[0]); $('dot').setAttribute('cy', from[1] + lift); };
 const fly = (id, k, show) => { const p = wire.getPointAtLength(wire.getTotalLength() * k); $(id).setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`); $(id).setAttribute('opacity', show); };
-// one round, in seconds: the floor comes down, she asks, he says yes, and the crane lifts the next one
-const ROUND = 11.5;
+// one round, in seconds: the floor comes down, she asks, he says yes, she raises the demand, the buyers' money arrives, and the crane lifts the next floor
+const ROUND = 15.5, desk = [from[0] - 30, from[1] + lift - 44];
+const pop = (id, a, b, t) => { const k = smooth(a, a + .35, t); $(id).setAttribute('transform', `translate(${desk[0]} ${desk[1] + (1 - k) * 26}) scale(${(.8 + .2 * k).toFixed(3)})`); $(id).setAttribute('opacity', k - smooth(b - .3, b, t)); };
+const note = (k, t) => { const g = smooth(0, 1.6, t - 9.9 - k * .2), side = [-70, 44, -14, 84, -52, 20, -30][k]; $('n' + k).setAttribute('transform', `translate(${(desk[0] + side * (1 - g * .6) + Math.sin(g * 7 + k) * 10).toFixed(1)} ${(desk[1] - 250 + g * 300).toFixed(1)}) rotate(${(Math.sin(g * 5 + k * 2) * 24).toFixed(1)}) scale(1.25)`); $('n' + k).setAttribute('opacity', g <= 0 ? 0 : Math.min(1, g * 6) * (1 - smooth(.86, 1, g))); };
 const frame = (t) => {
-  const down = t < 9.3 ? smooth(.4, 2.8, t) : 1 - smooth(9.3, 11.3, t); paint(ease(down) === 1 ? 1 : down); string(down);
+  const down = t < 13.3 ? smooth(.4, 2.8, t) : 1 - smooth(13.3, 15.3, t); paint(down); string(down);
   fly('up', .12 + .55 * smooth(3.1, 4.7, t), smooth(2.9, 3.2, t) - smooth(5.6, 5.9, t));
-  fly('down', .67 - .55 * smooth(6.3, 7.9, t), smooth(6, 6.3, t) - smooth(8.9, 9.2, t));
+  fly('down', .67 - .55 * smooth(6.3, 7.9, t), smooth(6, 6.3, t) - smooth(8, 8.3, t));
+  pop('raised', 8.2, 10.4, t); for (let k = 0; k < 7; k++) note(k, t); pop('paid', 11.3, 13.3, t);
 };
 if (still) { paint(1); string(1); fly('down', .5, 1); }
 else {
