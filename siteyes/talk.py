@@ -12,6 +12,7 @@ def sample(ws): return bool(db.row("SELECT sample FROM workspaces WHERE id=?", w
 def tell(p, text, s=None, buttons=(), photos=(), file=None):
     """Save the message and send it. Returns False if the person could not be reached."""
     pretend = sample(p["ws"])
+    if s and p["role"] == "manager" and title(s) not in text: text = f"{title(s)}:\n{text}"       # he may have several stages
     if not pretend: text = told(p, text)
     tg_id = send(p, text, buttons, photos, file) if send and p["chat_id"] and not pretend else None
     db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,tg_id,at,who,seq) VALUES(?,?,?,0,?,?,?,?,?,?)",
@@ -61,6 +62,8 @@ def announce(s, intro="", later=False):
     if p and p["step"] in (*form.STEPS, "fin"): step(p, None)       # a new question replaces the open one
     if p and p["chat_id"] and unsent(s, p): s = {**s, "due": db.day(flow.DAYS["manager"])}
     when = f"Please reply by {db.nice(s['due'])}." if s["due"] and s["due"] >= db.today().isoformat() else "Please reply today."
+    stuck = flow.last_delay(s["id"])
+    if stuck and not stuck["new"] and not s["done_on"] and not s["sent_back"]: intro = "\n".join(x for x in (intro, f"You told me it is blocked{': ' + form.reason(stuck['kind'], form.words(stuck['words'])).lower() if stuck['kind'] and form.reason(stuck['kind'], form.words(stuck['words'])) else ''}.") if x)
     start = (intro + "\n" if intro else "") + (f"Sent back by the CRM team: {s['sent_back']}\n" if s["sent_back"] else "")
     if s["done_on"]:        # he already said it is finished, so ask only for what is left
         question, buttons = rules.next_question(len(flow.photos(s)), flow.cert_ok(s), s["done_on"], s["name"])
@@ -179,6 +182,38 @@ def named(options, text):
     floor = lambda s: (m := re.search(r"(\d+)\w\w floor", s["name"].lower())) and int(m[1])
     return [(p, s) for p, s in options if (not floors or floor(s) in floors) and (not said_tower or s["tower"].lower() in said_tower) and (not works or work(s) in works)]
 
+_KIND = r"(?:tower|block|wing)"
+def bare(tower): return re.sub(rf"^{_KIND} ?", "", tower.lower()).strip()
+def tokens(s): return {w for w in re.findall(r"[a-z]{4,}", re.sub(r"^(\d+\w\w|ground) floor ", "", s["name"].lower()).split(", flat")[0])} - {"floor", "tower", "with"}
+
+def addressed(options, text):
+    """The stages he means when he names the tower: "Tower 1 lift drawing pending", "A wing 2 din lagega". None when he names no tower.
+    An empty list: he names a tower, but no stage of it fits."""
+    low, towers = rules.clean(text), {bare(s["tower"]) for _, s in options} - {""}
+    if not towers: return None
+    one = "|".join(map(re.escape, sorted(towers, key=len, reverse=True)))
+    hits = [x for x in re.finditer(rf"\b{_KIND}[ -]?({one})\b|\b({one})[ -]wing\b", low)]
+    if not hits or len(low[:hits[0].start()].split()) > 2: return None         # "labour shifted to tower A" is only a detail
+    said = {x[1] or x[2] for x in hits}
+    floors = {int(a or b) for a, b in re.findall(_FLOOR, low)}
+    floor = lambda s: (m := re.search(r"(\d+)\w\w floor", s["name"].lower())) and int(m[1])
+    found = [x for x in options if bare(x[1]["tower"]) in said and (not floors or floor(x[1]) in floors)]
+    words = set(re.findall(r"[a-z]{4,}", low)); best = max((len(tokens(s) & words) for _, s in found), default=0)
+    if not best and not floors and len(towers) == 1: return None          # one tower only, so its name says nothing
+    return [x for x in found if len(tokens(x[1]) & words) == best]
+
+def only_name(s, text):
+    """"Tower A" or "7th floor slab ka", as an answer to "Which stage is this about?"."""
+    left = re.sub(_FLOOR, " ", rules.clean(text))
+    return not set(re.findall(r"[^\W_]+", left)) - set(re.findall(r"[^\W_]+", s["name"].lower())) - {bare(s["tower"]), *"tower block wing floor slab ka ki ke ko wala wali the for about it is its hai ye yeh this one".split()}
+
+def noted(p, s):
+    """We told him about a call note on this stage, and he has not written about the stage since."""
+    last = db.row("SELECT id FROM messages WHERE person_id=? AND stage_id=? AND mine=0 AND at>=? AND text LIKE '% noted this from your call%' ORDER BY id DESC LIMIT 1", p["id"], s["id"], ago(2 * 24 * 60))
+    return bool(last and calls_last(s["id"]) and not db.row("SELECT 1 FROM messages WHERE person_id=? AND stage_id=? AND mine=1 AND id>?", p["id"], s["id"], last["id"]))
+
+def calls_last(sid): return db.row("SELECT 1 FROM calls WHERE stage_id=? LIMIT 1", sid)
+
 def exact(s, text):
     """He wrote the tower and the floor or work, like "Tower 1 6th floor plumbing finished today". Then there is nothing to ask."""
     low, tower = rules.clean(text), re.sub(r"^(tower|block|wing) ?", "", s["tower"].lower())
@@ -265,7 +300,7 @@ def clock():
     flow.sweep()
     real = "SELECT s.* FROM stages s JOIN workspaces w ON w.id=s.ws WHERE w.sample=0 AND "
     todo = {"ask": [], "remind": [], "call": []}
-    for s in db.rows(real + "s.status='planned' AND s.ask_on<=?", day) + db.rows(real + "s.status='manager'"):
+    for s in db.rows(real + "s.status='planned' AND s.ask_on<=?", day) + db.rows(real + "s.status='manager'") + db.rows(real + "s.status='blocked'"):
         try: due(s, day, todo)
         except Exception as e: print("Stage", s["id"], "skipped:", type(e).__name__, flush=True)     # one bad stage must not stop the rest
     people = {}
@@ -287,6 +322,10 @@ def due(s, day, todo):
         if s["locked"]: todo["ask"].append(act(s["ws"], s["id"], "siteyes", "ask"))
         else: act(s["ws"], s["id"], "siteyes", "remind_me")
         return
+    if s["status"] == "blocked":        # work starts again today, or nobody has said anything for 2 days
+        d = flow.last_delay(s["id"])
+        if d and (d["restart"] <= day if (d["restart"] or "now") != "now" else d["at"] <= ago(2 * 24 * 60)): todo["ask"].append(act(s["ws"], s["id"], "siteyes", "ask"))
+        return
     since = datetime.strptime(s["quiet_since"], "%Y-%m-%d %H:%M").replace(tzinfo=db.IST)
     p = contact(s)
     if since.date() < db.today() and s["reminded"] != day:
@@ -296,7 +335,8 @@ def due(s, day, todo):
         nobody(s, p)
         todo["call"].append(s)
 
-def silent(p, name):
+def silent(p, name, s=None):
+    if s and s["done_on"] and p and p["chat_id"] and (need := rules.missing(len(flow.photos(s)), flow.cert_ok(s))): return f"{name} said it is finished, but has not sent {need} for 1 day"
     return f"No reply from {name} for 1 day" if p and p["chat_id"] else f"{p['name']} has not joined Telegram yet, so there is no reply" if p else "No project manager is added, so there is no reply"
 
 def take_back(p, s, text):
@@ -327,6 +367,7 @@ def dispute(p, s, text):
     flow.log(s["ws"], s["id"], p["name"], "disputed", text)
     back = bool(c and calls.can_undo(s, c))
     if back: s = calls.undo(s, p["name"], quiet=True)
+    db.run("UPDATE stages SET quiet_since=CASE WHEN status='manager' THEN ? ELSE quiet_since END, alerted=NULL WHERE id=?", db.stamp(), s["id"])       # he has just written
     db.run("UPDATE stages SET question=? WHERE id=?", f"{p['name']} says the call note is wrong: “{text[:200]}”", s["id"])
     alert(s, f"{title(s)}: {p['name']} says the call note is wrong. He wrote: “{text[:300]}”" + (f"\nThe note is taken back. The date is {db.nice(s['plan'])} again." if back else "\nPlease call and check."))
     kind, when = rules.read(text)
@@ -339,7 +380,7 @@ def nobody(s, p):
     """One day without a reply: the CRM team should call."""
     db.run("UPDATE stages SET alerted=? WHERE id=?", db.stamp(), s["id"])
     name = p["name"] if p else "the project manager"
-    said = silent(p, name)
+    said = silent(p, name, s)
     flow.log(s["ws"], s["id"], "SiteYes", "no reply", said)
     events.track(s["ws"], "no_reply")
     mail.queue(s, "NO REPLY", note=f"{said}. Please call{' ' + p['phone'] if p and p['phone'] else ''}")

@@ -135,8 +135,8 @@ def test_only_a_resume_date_asks_for_the_finish(tg, ws, sid):
 def test_the_conversation_stays_on_its_stage_unless_he_names_another_or_stops(tg, ws, sid):
     two = flow.add_stage(ws, "C", "7th floor slab", db.day(20)); ask(ws, sid); tg.msg(1, "3 days more, labour short")
     tg.msg(1, "4 days more"); assert flow.stage(ws, sid)["plan"] == db.day(4)
-    tg.msg(1, "Tower C 2 days delay"); assert "Which stage" in tg.said(1)[-1] and flow.stage(ws, sid)["plan"] == db.day(4)
-    telegram.held.clear(); db.run("UPDATE messages SET at='2020-01-01 09:00'"); tg.msg(1, "5 days more"); assert "Which stage" in tg.said(1)[-1]
+    tg.msg(1, "Tower C 2 days delay"); assert flow.stage(ws, two)["plan"] == db.day(22) and flow.stage(ws, sid)["plan"] == db.day(4)
+    telegram.held.clear(); db.run("UPDATE messages SET at='2020-01-01 09:00'"); db.run("UPDATE people SET step=NULL"); tg.msg(1, "5 days more"); assert "Which stage" in tg.said(1)[-1]
 
 def test_a_later_delay_is_a_new_one(tg, ws, sid):
     ask(ws, sid); tg.msg(1, "3 days more, labour short"); db.run("UPDATE delays SET at='2020-01-01 09:00'")

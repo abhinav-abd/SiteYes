@@ -67,5 +67,6 @@ def nobody(p, found):
     """One day without a reply. One alert for each project manager, however many stages."""
     name, phone = (p["name"], p["phone"]) if p else ("the project manager", None)
     call = f"Please call{' ' + phone if phone else ''}. After the call, reply to this message with a voice note or a short text."
-    if len(found) == 1: return talk.alert(found[0], f"{talk.silent(p, name)} about {title(found[0])}.{talk.money(found[0])}\n{call} I will log it and update the stage.")
+    said = talk.silent(p, name, found[0])
+    if len(found) == 1: return talk.alert(found[0], f"{f'{title(found[0])}: {said}' if found[0]['done_on'] else f'{said} about {title(found[0])}'}.{talk.money(found[0])}\n{call} I will log it and update the stage.")
     talk.alert(found[0], f"{talk.silent(p, name)} about {len(found)} stages:\n{names(found)}\n\n{call} You can log one call for all of them.", about=None)
