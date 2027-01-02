@@ -210,7 +210,6 @@ def act(ws, sid, role, action, who=None, **data):
         detail = why
     elif action == "take_back":       # the project manager says it is not finished after all. The proof stays until he is clear
         new = {"status": "manager", "due": db.day(DAYS["manager"]), "quiet_since": db.stamp(), "done_on": None, "finished": None, "ask_key": None, "draft": None, "note": None, "picked": None}
-        detail = (data.get("why") or "")[:200]
     elif action == "raise":
         if not cert_ok(s) and not db.row("SELECT sample FROM workspaces WHERE id=?", ws)["sample"]: raise Refused("The architect's certificate has not come yet, and this project waits for it. You can change that in Account.")
         new = {"status": "raised", "due": None, "raised_at": db.stamp()}

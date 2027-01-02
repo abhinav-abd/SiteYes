@@ -293,7 +293,7 @@ def take_back(p, s, text):
     s = act(s["ws"], s["id"], "siteyes", "take_back", who=p["name"], why=text)
     alert(s, f"{title(s)} is not finished after all. Please do not raise the demand. {p['name']} wrote: “{text[:300]}”")
     mail.queue(s, "CORRECTED", note=f"Not finished after all. {text[:200]}")
-    db.run("UPDATE stages SET sent_to=?, question=NULL WHERE id=?", str(p["id"]), s["id"])
+    db.run("UPDATE stages SET sent_to=?, question=? WHERE id=?", str(p["id"]), f"{p['name']} says it is not finished after all: “{text[:200]}”", s["id"])
     return settle(p, s["id"], text if rules.read(text)[0] in ("later", "blocked") else "not finished")
 
 def disputed(p, text):

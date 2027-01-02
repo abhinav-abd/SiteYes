@@ -14,7 +14,7 @@ def test_replies(monkeypatch, text, kind):
 @pytest.mark.parametrize("text", ["ruko, slab abhi pura nahi hua, galti se bheja", "slab not finished, please correct", "Not finished"])
 def test_he_can_take_back_finished(tg, ws, sid, text):
     finish(tg, ws, sid); tg.msg(1, text); assert status(ws, sid) == "manager"
-    assert any("do not raise the demand" in t and text in t for t in tg.said(5)) and "What is the reason" in tg.said(1)[-1]
+    assert any("do not raise the demand" in t and text in t for t in tg.said(5)) and text in flow.stage(ws, sid)["question"] and "What is the reason" in tg.said(1)[-1]
     with pytest.raises(flow.Refused): flow.act(ws, sid, "crm", "raise")
 
 def test_after_the_demand_is_raised_the_crm_team_is_told(tg, ws, sid):
