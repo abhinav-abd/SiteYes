@@ -64,6 +64,13 @@ def new_sample():
     db.run("INSERT INTO history(ws,stage_id,at,who,action,detail) VALUES(?,?,?,'SiteYes','no reply','No reply from Dev for 1 day')", ws, s["id"], db.stamp())
     return db.row("SELECT * FROM workspaces WHERE id=?", ws)
 
+def story(s):
+    """What happened, with the project manager's own words, so a wrong reading can be seen."""
+    did = db.rows("SELECT at,who,action,detail,id FROM history WHERE stage_id=? AND action NOT LIKE 'chose: ask' ORDER BY id DESC LIMIT 30", s["id"])
+    wrote = db.rows("SELECT m.at,p.name who,'wrote' action,m.text detail,m.photos,m.id FROM messages m JOIN people p ON p.id=m.person_id WHERE m.stage_id=? AND m.mine=1 ORDER BY m.id DESC LIMIT 30", s["id"])
+    for m in wrote: m["detail"] = m["detail"] or f"{m['photos']} photo{'s' if m['photos'] != 1 else ''}"
+    return [{k: x[k] for k in ("at", "who", "action", "detail")} for x in sorted(wrote[::-1] + did[::-1], key=lambda x: x["at"])][-40:]
+
 def state(**more):
     events.seen(g.ws)
     w, items = g.ws, []
@@ -79,7 +86,7 @@ def state(**more):
                       "moved": {"n": len(real), "old": real[-1]["old"], "new": real[-1]["new"], "kind": real[-1]["kind"], "words": real[-1]["words"], "restart": real[-1]["restart"], "dates": [real[0]["old"], *(m["new"] for m in real)]} if real else None, "kinds": (moves[-1]["kind"] or "") if moves else "",
                       "undo": calls.can_undo(s, logged[0] if logged else None), "needcert": not flow.cert_ok(s), "certdue": not s["cert_file"] and flow.cert_rule(w["id"]) != "none", "calls": [{k: c[k] for k in ("at", "who", "words", "summary", "voice")} for c in logged], "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
                       "certurl": f"/cert/{s['id']}" if s["cert_file"] and s["cert_file"] != "sample" else None,
-                      "log": db.rows("SELECT at,who,action,detail FROM history WHERE stage_id=? ORDER BY id DESC LIMIT 30", s["id"])[::-1]})
+                      "log": story(s)})
     chats = {}
     if w["sample"]:
         for p in db.rows("SELECT * FROM people WHERE ws=?", w["id"]):

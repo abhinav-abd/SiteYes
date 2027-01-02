@@ -94,6 +94,9 @@ def stages(people, role, where):
 
 def start(chat, code):
     p = code and db.row("SELECT * FROM people WHERE (code=? AND role='manager') OR tgcode=?", code, code)
+    if not p and (known := me(chat)):
+        found = [x for q in known if q["role"] == "manager" for x in daily.waiting(q)]
+        return api("sendMessage", chat_id=chat, text="You are already connected." + (f" {len(found)} question{'s' if len(found) > 1 else ''} still wait{'' if len(found) > 1 else 's'} for you:\n{daily.names(found)}" if found else " Nothing is waiting for you now."))
     if not p: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
     column = "tgcode" if p["tgcode"] == code else "code"
     changed, _ = db.run(f"UPDATE people SET chat_id=?, {column}=NULL WHERE id=? AND {column}=?", chat, p["id"], code)
@@ -122,7 +125,7 @@ def plan(people, m):
             if c["chat_id"]: talk.tell(c, f"{p['name']} sent a new plan: {did}. Please check the dates and amounts in SiteYes.")
 
 def pick(chat, m, options, word):
-    first = chat not in held
+    first = chat not in held or not (m.get("photo") or m.get("document"))       # an album gets one question, but every message gets an answer
     held.setdefault(chat, []).append(m)
     both = []       # one call often covers every stage of one project manager
     if options[0][0]["role"] == "crm":
@@ -141,6 +144,18 @@ def on_message(m):
     if not people: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
     to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
     if (m.get("voice") or m.get("audio")) and (to_call or m.get("reply_to_message") or any(p["role"] == "manager" for p in people)): return repeat(people, m)       # it comes back as words when he taps Yes
+    done = finished_lately(people, text)
+    if not m.get("photo") and not m.get("document"):
+        for p in people:
+            if p["role"] == "manager" and (s := talk.disputed(p, text)): return talk.dispute(p, s, text) and None
+        if done and not stages(people, "manager", "status='manager'"):
+            (kind, when), low = rules.read(text), rules.clean(text)
+            if re.search(rules.WRONG, low) or kind in ("later", "blocked") and re.search(rules.NOT + "|" + rules.PART, low): return talk.take_back(*done, text) and None
+            if kind == "blocked" or kind == "later" and (when or re.search(rules.LATE, low)):        # it may be about other work, so ask before a finished stage is opened again
+                if ahead := [x for x in stages(people, "manager", "status IN ('planned','draft','blocked')") if talk.named([x], text) != []]: return pick(chat, m, [done, *ahead], "Which stage is this about?")
+                held[chat] = [m]
+                talk.tell(done[0], f"{flow.title(done[1])} is marked as finished. Is it not finished after all?", done[1], talk.press(done[1], (("Not finished", "pick"), ("It is finished", "drop"))))
+                return None
     if (other := elsewhere(people, m, text)) is not None: return other or None
     if any(form.typed(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
     if re.search(r"\.(xlsx|csv|xls)$", (m.get("document") or {}).get("file_name") or "", re.I) and any(p["role"] == "manager" for p in people): return plan(people, m)
@@ -160,6 +175,10 @@ def on_message(m):
             if len(owed) == 1 or (owed := [x for x in owed if x[0]["step"] == "cert" and x[0]["stage_id"] == x[1]["id"]] or owed) and len(owed) == 1: return take(*owed[0], m, text)
             return pick(chat, m, owed, "Which stage is this certificate for?")
         ahead = stages(people, "manager", "status IN ('planned','draft','blocked')")
+        if m.get("photo") and (got := finished_lately(people, "")):
+            if thanked.get(chat, 0) < time.time() - 60: talk.tell(got[0], f"Thank you. I already have the photos for {flow.title(got[1])}.", got[1])
+            thanked[chat] = time.time()
+            return None
         news = m.get("photo") or m.get("document") or m.get("spoken") or rules.read(text)[0]
         if not ahead or not news: return api("sendMessage", chat_id=chat, text="Nothing is waiting for you. To report a delay early, type it here, like: 1 week delay.")
         same = chat not in held and talk.talking(ahead, text)       # still the same conversation, so do not ask
@@ -167,6 +186,15 @@ def on_message(m):
     chosen = [x for x in waiting if x[0]["stage_id"] == x[1]["id"]]
     if not chosen and len(waiting) > 1: return pick(chat, m, waiting, "Which stage is this about?")
     return take(*(chosen or waiting)[0], m, text)
+
+def finished_lately(people, text):
+    """(person, stage) he finished in the last 3 days, when that was the last stage he wrote about. He may take it back."""
+    for p in people:
+        last = p["role"] == "manager" and db.row("SELECT stage_id, at FROM messages WHERE person_id=? AND stage_id IS NOT NULL ORDER BY id DESC LIMIT 1", p["id"])
+        s = last and last["at"] >= talk.ago(3 * 24 * 60) and db.row("SELECT * FROM stages WHERE id=? AND status IN ('crm','raised')", last["stage_id"])
+        if s and (talk.named([(p, s)], text) is None or talk.named([(p, s)], text)): return p, s
+
+thanked = {}        # chat id -> when we last said the photos are in, so an album gets one answer
 
 def elsewhere(people, m, text):
     """He names a stage that is not the one we are talking about. One wrong floor can raise a wrong demand, so never guess.
@@ -238,6 +266,12 @@ def on_button(cb):
     mine = [p for p in me(chat) if s and p["ws"] == s["ws"]]
     p = next((p for p in mine if p["role"] == "manager" and p["id"] in [x["id"] for x in flow.people(s["ws"], "manager", s["tower"])]), None)
     crm = next((p for p in mine if p["role"] == "crm"), None)
+    if what == "drop" and p:
+        held.pop(chat, None)
+        return talk.tell(p, f"Good. {flow.title(s)} stays finished.", s)
+    if what == "pick" and p and s["status"] in ("crm", "raised") and (kept := held.get(chat)) and not any(m.get("photo") or m.get("document") for m in kept):
+        held.pop(chat)
+        return talk.take_back(p, s, " / ".join(m.get("text") or "" for m in kept)) and None
     if what == "pick" and (p or crm):
         kept, done = held.pop(chat, []), []
         if p:       # an open question about another stage is not answered by this

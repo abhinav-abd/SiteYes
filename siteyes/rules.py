@@ -23,12 +23,14 @@ DEVA_DATE = {"जनवरी": "jan", "जानेवारी": "jan", "फ�
              "सोमवार": "somvar", "मंगलवार": "mangalvar", "मंगळवार": "mangalvar", "बुधवार": "budhvar", "गुरुवार": "guruvar", "गुरूवार": "guruvar", "शुक्रवार": "shukravar", "शनिवार": "shanivar", "रविवार": "ravivar", "इतवार": "ravivar",
              "तारीख": "tarikh", "तारखे": "tarikh", "दो": "do", "दोन": "don", "तीन": "teen", "चार": "char", "पांच": "panch", "पाँच": "panch", "पाच": "panch", "दस": "das", "दहा": "das"}
 
+WRONG = r"\b(galat|galti|galat ?fehmi|chuk|chukun|chukicha|wrong|mistake|incorrect|not true|nahi bola|nahi kaha|nahi bolla|did ?n.?t say|never said|ruko|cancel)\b"      # he takes something back
+SENDING = r"\b(bhej\w*|send\w*|share\w*|upload\w*|pathav\w*|dunga|deta)\b"      # about the photos, not about the work
 PART = r"(?<!\d)\d{1,2}(\.\d+)? ?(%|percent|per cent|pratishat|takke)|\b(almost|nearly|partly|partially|half|aadha|aadhi|adha|ardha|ardhe|thoda baki|jab|when)\b"       # "80% complete" is not finished
 NOT = r"\b(not|nhi|nahi|nahin|nai|nahiye|n't|isn'?t|baki|baaki|pending|incomplete|adhura|half|remaining|abhi tak)\b"
-BLOCK = r"\b(block(ed)?|stuck|stopped|kharab|kharaab|breakdown|broke down|ruka|ruk gaya|band|shortage|(approve|approval) nahi|(ka |ke )?wait kar|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike|(drawings?|material|labou?r|steel|cement|approval) (abhi |ka |ki |ke )?(problem|issue|late|pending|not|nahi|nahin|delay(ed)?|baki)|(problem|issue) (hai|with|of))\b"
+BLOCK = r"\b(block(ed)?|stuck|stopped|(material|steel|cement|sand|paise|paisa) (khatam|khalas|over|finished|sampla)|kharab|kharaab|breakdown|broke down|ruka|ruk gaya|band|shortage|(approve|approval) nahi|(ka |ke )?wait kar|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike|(drawings?|material|labou?r|steel|cement|approval) (abhi |ka |ki |ke )?(problem|issue|late|pending|not|nahi|nahin|delay(ed)?|baki)|(problem|issue) (hai|with|of))\b"
 LENGTH = r"\b(\d+|ek|do|don|teen|tin|char|one|two|three|four) ?(day|din|divas|week|haft|month|mahin)"
 LATE = r"\b(delay(ed)?|late|postponed?|extend(ed)?|shift(ed)?|deri|ushir)\b"
-DONE = r"\b(done|finished|finsh?ed|finishd|finised|complt?e?d|complited|compleated|compelted|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho chuka|zal[ea]|jhal[ea]|zhal[ea]|pura|poora|cast hua|cast (yesterday|today|on)|casted|over|khatam|ready)\b"
+DONE = r"\b(done|finished|finsh?ed|finishd|finised|complt?e?d|complited|compleated|compelted|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho ?gaye|ho ?gae|ho ?gayi|ho ?gai|ho chuka|zal[ea]|jhal[ea]|zhal[ea]|pura|poora|cast hua|cast (yesterday|today|on)|casted|over|khatam|ready)\b"
 FUTURE = r"\b(will|hoga|hogi|ho ?jaye?ga|hojayega|jayega|jaega|hoil|hou jail|karenge|tak|by|expected|lagega|lagenge|more|next|udya|tomorrow|tonight|\w+(?:ega|egi|enge|unga|aychay|aycha)|in \d+|(new|revised|naya|nayi|nai|navin) (date|tarikh|tareekh)|(date|tarikh) (is|shifted|moved|change[ds]?))\b"
 
 _MON = "|".join(MONTHS)
@@ -163,6 +165,11 @@ def read(text, hint=None):
     if hint != "why" and re.fullmatch(r"(yes|yeah|yep|ya|haa?n?|ho|hoy|ji|ji haa?n|haa?n ji|ho na|✅)[ .!]*", t): return "finished", None      # to "Is it finished?"
     if hint != "why" and re.fullmatch(r"(no|nope|na|naa)[ .!]*", t): return "later", None
     if hint == "why": return "blocked", None
+    if re.search(SENDING, t) and not re.search(DONE, t) and not re.search(LATE, t) and not re.search(r"\b(hoga|ho ?jaye?ga|finish|complete|work|kaam|slab)\b", t): return None, None
+    if "?" in t and re.fullmatch(r"(is it )?(done|finished|complete|ho gaya)( kya)? ?\?+", t): return None, None      # he is asking, not telling
+    # "shuttering ho gaya, slab kal": one thing is done and another is not
+    bits = [x for x in re.split(r"[,;.]|\b(?:aur|and|but|par|lekin|pan)\b", t) if x.strip()]
+    if len(bits) > 1 and any(re.search(DONE, x) for x in bits) and any(re.search(r"\b(kal|parso|udya|tomorrow)\b", x) and not re.search(DONE + r"|\b(hua|hui|tha|thi)\b|" + SENDING, x) for x in bits): return "unsure", None
     # a delay with a date is a new date, even when a reason comes with it. "Late, but cast yesterday" is finished
     late, done_late = re.search(LATE, t), False
     if late and re.search(DONE, t) and not re.search(NOT, t) and not re.search(PART, t) and not re.search(FUTURE, t) and not re.search(LENGTH, t):

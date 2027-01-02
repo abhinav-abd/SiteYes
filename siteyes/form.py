@@ -159,6 +159,9 @@ def typed(p, text):
     if s["status"] == "manager":
         db.run("UPDATE stages SET quiet_since=?, alerted=NULL WHERE id=?", db.stamp(), s["id"])
         events.track(s["ws"], "manager_replied")
+    if news and bare and not re.search(r"20\d\d", t) and (when - db.today()).days > 300:
+        put_question(p, fresh(s), "finish", f"{rules.find_date(t, False).strftime('%-d %b')} is already over.")
+        return True
     if news:
         if start: put(s, restart=start)
         commit(p, fresh(s), when.isoformat(), text)

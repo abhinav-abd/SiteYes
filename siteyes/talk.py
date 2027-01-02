@@ -118,6 +118,7 @@ def tap(p, s, what):
         step(p, None, s["id"])
         return settle(p, s["id"])
     if what == "when":
+        db.run("UPDATE stages SET done_on=NULL WHERE id=?", s["id"])
         said(p, s, "Not yet")
         return form.ask(p, s, title(s) + ":")
     if what == "why":
@@ -158,6 +159,8 @@ def named(options, text):
     """The stages his words name, by floor, tower or work. None when he names nothing, and an empty list when it is not one of these."""
     low = rules.clean(text)
     floors = {int(a or b) for a, b in re.findall(_FLOOR, low)}
+    strange = re.search(r"\b(?:tower|block|wing) ([a-z]|\d{1,2})\b", low)
+    if strange and strange[1] not in {re.sub(r"^(tower|block|wing) ?", "", s["tower"].lower()) for _, s in options}: return []
     said_tower = {t for t in {s["tower"].lower() for _, s in options} if re.search(rf"\b(tower|block|wing) ?{re.escape(re.sub(r'^(tower|block|wing) ?', '', t))}\b", low)}
     work = lambda s: re.sub(r"^(\d+\w\w|ground) floor ", "", s["name"].lower())
     works = {work(s) for _, s in options if len(work(s)) > 4 and work(s) in low} - {"slab"}
@@ -194,6 +197,7 @@ def carry_out(p, s, choice):
         if s["done_on"] and len(flow.photos(s)) >= flow.PHOTOS_NEEDED and not flow.cert_ok(s): step(p, "cert", sid)       # the next picture is the certificate
         elif p["step"] == "cert": step(p, None)
         if choice.get("form"):      # it is late, but he did not say until when
+            db.run("UPDATE stages SET done_on=NULL WHERE id=?", sid); s = flow.stage(ws, sid)
             d, why = form.sofar(s), flow.cause(choice["words"])
             form.put(s, kind=form.kinds(d.get("kind"), why), words=form.words(d.get("words"), choice["words"] if why else ""), restart=rules.restart(choice["words"]) or d.get("restart"))
             return form.ask(p, s)
@@ -277,6 +281,42 @@ def due(s, day, todo):
 
 def silent(p, name):
     return f"No reply from {name} for 1 day" if p and p["chat_id"] else f"{p['name']} has not joined Telegram yet, so there is no reply" if p else "No project manager is added, so there is no reply"
+
+def take_back(p, s, text):
+    """He said it was finished, and now says it is not. The demand must wait, and the CRM team has to know."""
+    said(p, s, text)
+    if s["status"] == "raised":
+        db.run("UPDATE stages SET question=? WHERE id=?", f"{p['name']} now says this is not right: “{text[:200]}”", s["id"])
+        flow.log(s["ws"], s["id"], p["name"], "taken back", text)
+        alert(s, f"{title(s)}: the demand is raised, but {p['name']} now says: “{text[:300]}”. Please call and check.")
+        return tell(p, f"I told the CRM team what you wrote about {title(s)}. The demand is already raised, so they will call you.", s)
+    s = act(s["ws"], s["id"], "siteyes", "take_back", who=p["name"], why=text)
+    alert(s, f"{title(s)} is not finished after all. Please do not raise the demand. {p['name']} wrote: “{text[:300]}”")
+    mail.queue(s, "CORRECTED", note=f"Not finished after all. {text[:200]}")
+    db.run("UPDATE stages SET sent_to=?, question=NULL WHERE id=?", str(p["id"]), s["id"])
+    return settle(p, s["id"], text if rules.read(text)[0] in ("later", "blocked") else "not finished")
+
+def disputed(p, text):
+    """The stage of a call note he says is wrong: the note is the last thing we told him, and nothing has happened since."""
+    if not re.search(rules.WRONG, rules.clean(text)): return None
+    last = db.row("SELECT * FROM messages WHERE person_id=? AND mine=0 ORDER BY id DESC LIMIT 1", p["id"])
+    return db.row("SELECT * FROM stages WHERE id=?", last["stage_id"]) if last and last["stage_id"] and " noted this from your call" in last["text"] else None
+
+def dispute(p, s, text):
+    """He did not say what the call note says. His word counts, so the note is taken back where it still can be."""
+    from . import calls       # calls uses this module
+    said(p, s, text)
+    c = calls.last(s["id"])
+    flow.log(s["ws"], s["id"], p["name"], "disputed", text)
+    back = bool(c and calls.can_undo(s, c))
+    if back: s = calls.undo(s, p["name"], quiet=True)
+    db.run("UPDATE stages SET question=? WHERE id=?", f"{p['name']} says the call note is wrong: “{text[:200]}”", s["id"])
+    alert(s, f"{title(s)}: {p['name']} says the call note is wrong. He wrote: “{text[:300]}”" + (f"\nThe note is taken back. The date is {db.nice(s['plan'])} again." if back else "\nPlease call and check."))
+    kind, when = rules.read(text)
+    if kind and back and s["status"] in ("planned", "draft", "blocked", "manager") and (when or kind == "finished"):
+        reply(p, s, ""); return settle(p, s["id"], text)
+    if back and s["status"] == "manager": return tell(p, f"I took that note back and told the CRM team. Is {title(s)} finished?", s, press(s, (("Finished", "fin"), ("Not yet", "when"), ("Blocked", "why"))))
+    return tell(p, f"I told the CRM team{' and took that note back' if back else ''}. What is right for {title(s)}? Type it here, like: finished, or 10 Jan.", s)
 
 def nobody(s, p):
     """One day without a reply: the CRM team should call."""
