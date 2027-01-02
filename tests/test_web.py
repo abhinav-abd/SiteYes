@@ -20,7 +20,7 @@ def v(app):
 
 def test_pages_open(app):
     c = app.test_client()
-    for path, words in (("/", b"Now ask for the money"), ("/sample", b"/static/app.js?v="), ("/healthz", b"ok"), ("/static/app.js", b"use strict")):
+    for path, words in (("/", b"Stop chasing the site"), ("/sample", b"/static/app.js?v="), ("/healthz", b"ok"), ("/static/app.js", b"use strict")):
         r = c.get(path); assert r.status_code == 200 and words in r.data
     assert "default-src 'self'" in c.get("/").headers["Content-Security-Policy"]
 

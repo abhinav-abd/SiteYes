@@ -50,6 +50,9 @@ ENDS = r"\b(end(s|ing)?|finish\w*|complet\w*|done|ready|slab|cast\w*|ho ?ja\w*|h
 
 GOING = r"\b(already|still) (working|going|started)|\bwork (is )?(going|on)\b|\b(kaam|kam) (chalu|chal)"
 _NTH = r"\b(\d{1,2})(?:st|nd|rd|th)? ?(?:tarikh|tareekh|taarikh|tarik)\w*"
+# a day with no month: "15 tak", "by the 15th". Not "floor 7 tak", and "7 tak ho gaya" can mean floors, so finished work needs "ko"
+_BARE = r"(?<!floor )(?<!no )(?<!level )\b(\d{1,2}) ?(?:tak|ko|paryant)\b|\b(?:by|on|till|until) (?:the )?(\d{1,2})(?:st|nd|rd|th)?(?=$|[,.!]| (?:it|we|ho|hoga|for|and|but|definitely|sure|pakka)\b)"
+_BARE_KO = r"(?<!floor )(?<!no )(?<!level )\b(\d{1,2}) ?ko\b"
 _DAY = r"\b(\d{1,2} ?(?:tarikh|tareekh|taarikh|tarik)\w*|\d{1,2}(st|nd|rd|th)?[ \-]*(" + "|".join(MONTHS) + r")[a-z]*([ ,]+\d{4})?|(" + "|".join(MONTHS) + r")[a-z]* \d{1,2}|\d{4}-\d\d-\d\d|\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?)\b"
 
 def only_date(text):
@@ -101,6 +104,8 @@ def find_date(text, future):
         return _make(int(y) + (2000 if int(y) < 100 else 0), int(mon), int(d)) if y else _near(int(d), int(mon), future)
     if m := re.search(_NTH, text):
         return _month_day(int(m[1]), future)
+    if m := re.search(_BARE if future else _BARE_KO, text):
+        return _month_day(int(m[1] or m[2]) if future else int(m[1]), future)
     if "day before yesterday" in text: return now - timedelta(days=2)
     if re.search(r"\b(day after tomorrow|parso|parson|parwa)\b", text): return now + timedelta(days=2 * sign)
     if re.search(r"\b(tomorrow|udya)\b", text): return now + timedelta(days=1)
