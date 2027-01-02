@@ -23,7 +23,7 @@ def ask(p, found, intro=""):
     n = len(found)
     hello = f"Reminder: {n} stages still need an answer" if intro else f"Hi {p['name']}. {n} stages need an answer"
     if not talk.tell(p, f"{hello}:\n{names(found)}\n\nTap Start and I will ask about one at a time.", None, [("Start", f"go:{p['id']}")]): return [s for s in found if talk.announce(s, intro)]
-    for s in found: talk.reached(s)
+    for s in found: talk.reached(s, p)
     return found
 
 def begin(p):

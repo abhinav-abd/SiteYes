@@ -10,12 +10,13 @@ def usual(some): return round(median(some)) if some else None
 def questions(ws, since):
     """Each time a stage was asked about, and how long the first reply took in minutes. None means no reply yet."""
     lost = {(h["stage_id"], h["at"]) for h in db.rows("SELECT stage_id, at FROM history WHERE ws=? AND action='not delivered'", ws)}
-    asked, heard, out = {}, {}, []
-    for h in db.rows("SELECT stage_id, at FROM history WHERE ws=? AND action IN ('ask','send_back') ORDER BY id", ws): asked.setdefault(h["stage_id"], []).append(h["at"])
+    asked, heard, out = {}, {}, []      # "delivered" is a question that reached him later, when he joined
+    for h in db.rows("SELECT stage_id, at, action FROM history WHERE ws=? AND action IN ('ask','send_back','delivered') ORDER BY id", ws):
+        if h["action"] == "delivered" or (h["stage_id"], h["at"]) not in lost: asked.setdefault(h["stage_id"], []).append(h["at"])
     for m in db.rows("SELECT stage_id, at FROM messages WHERE ws=? AND mine=1 AND stage_id IS NOT NULL ORDER BY id", ws): heard.setdefault(m["stage_id"], []).append(m["at"])
     for sid, times in asked.items():
         for at, after in zip(times, times[1:] + ["9999"]):
-            if at < since or (sid, at) in lost: continue
+            if at < since: continue
             first = next((x for x in heard.get(sid, ()) if at <= x < after), None)
             out.append((sid, minutes(at, first) if first else None))
     return out
@@ -26,7 +27,7 @@ def report(ws, days=30):
     stages = {s["id"]: s for s in db.rows("SELECT * FROM stages WHERE ws=?", ws)}
     managers = flow.people(ws, "manager")
     mine = {sid: (talk.contact(s) or {}).get("id") for sid, s in stages.items()}
-    told = db.rows("SELECT m.person_id, m.stage_id, m.mine, m.text, m.photos, m.at FROM messages m JOIN people p ON p.id=m.person_id WHERE m.ws=? AND p.role='manager' AND m.at>=? ORDER BY m.id", ws, since)
+    told = db.rows("SELECT m.person_id, m.stage_id, m.mine, m.text, m.photos, m.at FROM messages m JOIN people p ON p.id=m.person_id JOIN workspaces w ON w.id=m.ws WHERE m.ws=? AND p.role='manager' AND (m.mine=1 OR m.tg_id IS NOT NULL OR w.sample=1) AND m.at>=? ORDER BY m.id", ws, since)
     calls = db.rows("SELECT stage_id FROM calls WHERE ws=? AND at>=?", ws, since)
     delays = db.rows("SELECT * FROM delays WHERE ws=? AND at>=?", ws, since)
     asked = questions(ws, since)

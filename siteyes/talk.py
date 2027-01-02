@@ -30,14 +30,20 @@ def contact(s):
 def press(s, buttons): return [(t, f"{d}:{s['id']}") for t, d in buttons]
 
 def unsent(s, p):
-    """Why the question is still not with him, as things are now: no manager ("none"), not on Telegram ("join"), or Telegram failed ("retry")."""
-    if s["status"] != "manager" or not (s["question"] or "").startswith("Not delivered"): return None
-    return "none" if not p else "retry" if p["chat_id"] else "join"
+    """Why the question is not with the project manager, as things are now: nobody for this tower ("none"), not on Telegram ("join"),
+    Telegram failed ("retry"), or someone else was asked and he took over ("new"). None when he has it."""
+    if s["status"] != "manager" or sample(s["ws"]): return None
+    if not p: return "none"
+    if not p["chat_id"]: return "join"
+    if (s["question"] or "").startswith("Not delivered"): return "retry"
+    return "new" if s["sent_to"] and s["sent_to"] != str(p["id"]) else None
 
-def reached(s):
-    """He has it now, so his day to answer starts now."""
-    if (s["question"] or "").startswith("Not delivered"):
+def reached(s, p):
+    """He has the question. If he did not have it before, his day to answer starts now."""
+    if unsent(s, p):
         db.run("UPDATE stages SET question=NULL, alerted=NULL, quiet_since=?, due=? WHERE id=? AND status='manager'", db.stamp(), db.day(flow.DAYS["manager"]), s["id"])
+        flow.log(s["ws"], s["id"], "SiteYes", "delivered", p["name"])
+    db.run("UPDATE stages SET sent_to=? WHERE id=?", str(p["id"]), s["id"])
 
 def announce(s, intro="", later=False):
     """Ask the project manager. Records it when he cannot be reached."""
@@ -53,7 +59,7 @@ def announce(s, intro="", later=False):
     if later: buttons = (*buttons, ("Later", "later"))
     if p and (p["chat_id"] or sample(s["ws"])):
         if tell(p, text, s, press(s, buttons)):
-            reached(s)
+            reached(s, p)
             return True
         why = f"{p['name']} could not be reached on Telegram"
     else: why = f"{p['name']} has not joined Telegram yet" if p else "no project manager is added"
@@ -82,7 +88,7 @@ def reply(p, s, text="", photos=(), file=None):
     if text or file or not flow.photos(s): events.track(s["ws"], "manager_replied")        # an album counts once
     for fid, name in list(photos)[:max(0, 10 - len(flow.photos(s)))]:
         db.run("INSERT INTO photos(stage_id,round,file_id,name) VALUES(?,?,?,?)", s["id"], s["round"], fid, name)
-    new = {"quiet_since": db.stamp(), "alerted": None}
+    new = {"quiet_since": db.stamp(), "alerted": None, "question": None, "sent_to": str(p["id"])}        # an older "please check" was about what he wrote before
     if text: new["note"] = f"{s['note'] + ' / ' if s['note'] else ''}{text}"[-600:]
     if file:
         flow.drop_file(s["cert_file"])

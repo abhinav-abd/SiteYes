@@ -5,7 +5,7 @@ from urllib.parse import quote
 from flask import abort, g, redirect, request, session, send_file
 from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
-from . import backup, checks, db, events, flow, hear, llm, mail
+from . import backup, checks, db, events, flow, hear, llm, mail, talk
 
 ROLES = {"manager": "Project manager", "crm": "CRM team", "sales": "Sales"}
 WEB_ROLES = ("crm", "sales")
@@ -18,7 +18,7 @@ form{display:grid;gap:14px;margin:18px 0}label{display:grid;gap:5px;font-weight:
 button{font:750 17px Archivo,sans-serif;min-height:58px;padding:0 20px;border:0;border-radius:4px;background:var(--deep);color:#fff;cursor:pointer}.quiet{background:#dddcd6;color:var(--ink);min-height:44px;font-size:17px}
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px}.err{color:#a52d0b;font-weight:650}ul{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}li{border-bottom:1px solid var(--line);padding:14px 0;display:grid;gap:6px}
 [hidden]{display:none!important}.tb{display:grid;gap:5px}.tel{display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px}.tel input{font-weight:650}li .tb{flex:1 1 100%}
-li b{font-weight:700}li span{color:#55625b}.wa{display:inline-flex;align-items:center;min-height:44px;font-weight:650}.todo{background:#fff;border:1px solid var(--line);border-radius:4px;padding:14px 18px;margin:0 0 18px}.todo ol{margin:6px 0 0;padding-left:20px}.todo li{display:list-item;border:0;padding:4px 0}
+li b{font-weight:700}.num{white-space:nowrap}li span{color:#55625b}.wa{display:inline-flex;align-items:center;min-height:44px;font-weight:650}.todo{background:#fff;border:1px solid var(--line);border-radius:4px;padding:14px 18px;margin:0 0 18px}.todo ol{margin:6px 0 0;padding-left:20px}.todo li{display:list-item;border:0;padding:4px 0}
 li form{display:flex;flex-wrap:wrap;gap:8px;margin:0}code{background:#fff;border:1px solid var(--line);border-radius:4px;padding:9px 11px;font-size:15px;overflow-wrap:anywhere;user-select:all}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 0;border-bottom:1px solid var(--line);font-weight:400}td{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .hd{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:22px}.hd .logo{margin:0;flex:none}nav{display:flex;gap:16px;font-size:17px;font-weight:650}nav a{min-height:44px;display:flex;align-items:center}nav [aria-current]{text-decoration-thickness:3px}
@@ -83,6 +83,8 @@ def todo(ws, me):
     """What still stops SiteYes from working on a real project. Each is (words, link)."""
     pms = db.rows("SELECT * FROM people WHERE ws=? AND role='manager'", ws)
     out = [] if pms else [("Add your project manager", "/people#add")]
+    bare = sorted({s["tower"] for s in db.rows("SELECT * FROM stages WHERE ws=? AND status<>'raised'", ws) if not talk.contact(s)}) if pms else []
+    if bare: out.append((f"Add {flow.title({'tower': bare[0], 'name': ''})[:-2]}’s project manager", "/people#add"))
     out += [(f"Send {p['name']} the Telegram link", "/people") for p in pms if not p["chat_id"]]
     out += [(f"Add {p['name']}’s phone number, for when there is no reply", "/people") for p in pms if not p["phone"]]
     out += [(f"Check {p['name']}’s phone number", "/people") for p in pms if p["phone"] and not checks.phone_ok(p["phone"])]
@@ -235,7 +237,7 @@ def add_pages(app, enter, too_many):
             if not wrong: return redirect("/people")
         rows = Markup("")
         for p in db.rows("SELECT * FROM people WHERE ws=? ORDER BY CASE role WHEN 'manager' THEN 1 ELSE 2 END, id", ws):
-            role = ROLES.get(p["role"], "No longer used") + (f", Tower {p['tower']}" if p["tower"] else "") + (f", {p['phone']}" if p["phone"] else "")
+            role = ROLES.get(p["role"], "No longer used") + (f", Tower {p['tower']}" if p["tower"] else "") + (Markup(', <span class="num">{}</span>').format(p["phone"]) if p["phone"] else "")
             if p["code"] and not invite(p): how = Markup("<span>The Telegram link is not ready yet. Open this page again in a minute.</span>")
             elif p["code"]: how = Markup('<a class="wa" href="https://wa.me/?text={}" target="_blank" rel="noopener">Send the link on WhatsApp</a>').format(quote(f"Hi {p['name']}, please open this link to {'get SiteYes messages in Telegram' if p['role'] == 'manager' else 'join SiteYes'} for {g.ws['name']}: {invite(p)}"))
             else: how = Markup("<span>{}</span>").format("Joined on Telegram" if p["chat_id"] else p["email"] or "")

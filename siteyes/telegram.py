@@ -172,8 +172,8 @@ def note(p, s, m, text):
     try:
         old = s["plan"]
         s, summary = calls.log(s, p["name"], text, bool(m.get("spoken")))
-        new = {"planned": f" New date {db.nice(s['plan'])}, was {db.nice(old)}." if s["plan"] != old else "", "blocked": " Marked as blocked."}.get(s["status"], " I will wait 1 more day for a reply.")
-        talk.tell(p, f"Logged the call about {flow.title(s)}:\n{summary}\n{new.strip()}", s, talk.press(s, (("Undo", "unlog"),)))
+        new = {"planned": f" New date {db.nice(s['plan'])}, was {db.nice(old)}." if s["plan"] != old else "", "blocked": " Marked as blocked.", "manager": "" if talk.unsent(s, talk.contact(s)) else " I will wait 1 more day for a reply."}.get(s["status"], "")
+        talk.tell(p, f"Logged the call about {flow.title(s)}:\n{summary}\n{new.strip()}".rstrip(), s, talk.press(s, (("Undo", "unlog"),)))
     except flow.Refused as no: talk.tell(p, str(no), s)
 
 def take(p, s, m, text):
