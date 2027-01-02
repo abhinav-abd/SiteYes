@@ -90,8 +90,8 @@ def can_undo(s, c):
 
 def undo(s, who, only=None, quiet=False):
     c = last(s["id"])
+    if only and c and c["who"] != only: raise Refused(f"{c['who']} logged a call after yours, so yours cannot be undone now. Log a new call to correct it." if db.row("SELECT 1 FROM calls WHERE stage_id=? AND who=?", s["id"], only) else "Only the CRM team can undo someone else's note.")
     if not can_undo(s, c): raise Refused("This stage has changed since that call, so it cannot be undone.")
-    if only and c["who"] != only: raise Refused("Only the CRM team can undo someone else's note.")
     old = json.loads(c["undo"])
     db.run(f"UPDATE stages SET {','.join(k + '=?' for k in KEPT)} WHERE id=?", *old["was"].values(), s["id"])
     db.run("DELETE FROM delays WHERE stage_id=? AND id>?", s["id"], old["delay"])
