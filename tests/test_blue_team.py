@@ -55,3 +55,14 @@ def test_unclear_photos_ask_only_for_photos(tg, ws, sid):
 
 def test_extra_photos_get_one_answer(tg, ws, sid):
     finish(tg, ws, sid); n = len(tg.said(1)); tg.msg(1, photos=4); assert len(tg.said(1)) == n + 1 and "already have the photos" in tg.said(1)[-1]
+
+def test_he_names_the_finished_floor_while_talking_about_another(tg, ws, sid):
+    finish(tg, ws, sid); two = flow.add_stage(ws, "B", "8th floor slab", db.day(1)); ask(ws, two); tg.msg(1, "8th floor 2 din aur, labour"); assert status(ws, two) == "planned"
+    tg.msg(1, "ruko, 7th floor abhi pura nahi hua, galti se bheja"); assert status(ws, sid) == "manager" and flow.stage(ws, two)["plan"] == db.day(2)
+
+def test_a_question_open_on_another_stage_is_still_answered(tg, ws, sid):
+    finish(tg, ws, sid); two = flow.add_stage(ws, "B", "8th floor slab", db.day(1)); ask(ws, two); tg.msg(1, "nahi hua, 3 din aur"); assert status(ws, sid) == "crm" and status(ws, two) != "crm" and "reason" in tg.said(1)[-1]
+
+def test_the_history_holds_his_own_words(tg, ws, sid):
+    from siteyes.web import story
+    finish(tg, ws, sid); lines = [(x["who"], x["action"], x["detail"]) for x in story(flow.stage(ws, sid))]; assert ("Dev", "wrote", "ho gaya today") in lines and ("Dev", "sent", "3 photos") in lines and ("Dev", "wrote", "AC-1") in lines

@@ -69,7 +69,14 @@ def story(s):
     did = db.rows("SELECT at,who,action,detail,id FROM history WHERE stage_id=? AND action NOT LIKE 'chose: ask' ORDER BY id DESC LIMIT 30", s["id"])
     wrote = db.rows("SELECT m.at,p.name who,'wrote' action,m.text detail,m.photos,m.id FROM messages m JOIN people p ON p.id=m.person_id WHERE m.stage_id=? AND m.mine=1 ORDER BY m.id DESC LIMIT 30", s["id"])
     for m in wrote: m["detail"] = m["detail"] or f"{m['photos']} photo{'s' if m['photos'] != 1 else ''}"
-    return [{k: x[k] for k in ("at", "who", "action", "detail")} for x in sorted(wrote[::-1] + did[::-1], key=lambda x: x["at"])][-40:]
+    lines, order = [], lambda x: (x["at"], 0 if x["action"] in ("added", "ask") else 1 if x["action"] == "wrote" else 2)
+    for x in sorted(wrote[::-1] + did[::-1], key=order):
+        sent = x["action"] == "wrote" and x["photos"] and x["detail"].endswith(("photo", "photos"))
+        if sent and lines and lines[-1]["action"] == "sent" and lines[-1]["at"] == x["at"]: lines[-1]["n"] += x["photos"]       # an album is one line
+        else: lines.append({**x, "action": "sent" if sent else x["action"], "n": x.get("photos") or 0})
+    for x in lines:
+        if x["action"] == "sent": x["detail"] = f"{x['n']} photo{'s' if x['n'] != 1 else ''}"
+    return [{k: x[k] for k in ("at", "who", "action", "detail")} for x in lines][-40:]
 
 def state(**more):
     events.seen(g.ws)

@@ -148,7 +148,9 @@ def on_message(m):
     if not m.get("photo") and not m.get("document"):
         for p in people:
             if p["role"] == "manager" and (s := talk.disputed(p, text)): return talk.dispute(p, s, text) and None
-        if done and not stages(people, "manager", "status='manager'"):
+        others = stages(people, "manager", "status IN ('manager','planned','draft','blocked')")
+        named = done and talk.named([done], text) and not talk.named(others, text)        # "7th floor pura nahi hua" is about the 7th, whatever we talked about last
+        if done and (named or not any(s["status"] == "manager" for _, s in others)) and (named or not any(p["step"] in form.STEPS[:4] for p in people)):
             (kind, when), low = rules.read(text), rules.clean(text)
             if re.search(rules.WRONG, low) or kind in ("later", "blocked") and re.search(rules.NOT + "|" + rules.PART, low): return talk.take_back(*done, text) and None
             if kind == "blocked" or kind == "later" and (when or re.search(rules.LATE, low)):        # it may be about other work, so ask before a finished stage is opened again
@@ -188,7 +190,9 @@ def on_message(m):
     return take(*(chosen or waiting)[0], m, text)
 
 def finished_lately(people, text):
-    """(person, stage) he finished in the last 3 days, when that was the last stage he wrote about. He may take it back."""
+    """(person, stage) he finished: the one he names, or the last one he wrote about in the past 3 days. He may take it back."""
+    over = stages(people, "manager", "status IN ('crm','raised')")
+    if text and len(found := talk.named(over, text) or []) == 1: return found[0]
     for p in people:
         last = p["role"] == "manager" and db.row("SELECT stage_id, at FROM messages WHERE person_id=? AND stage_id IS NOT NULL ORDER BY id DESC LIMIT 1", p["id"])
         s = last and last["at"] >= talk.ago(3 * 24 * 60) and db.row("SELECT * FROM stages WHERE id=? AND status IN ('crm','raised')", last["stage_id"])
