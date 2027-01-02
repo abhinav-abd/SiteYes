@@ -10,7 +10,7 @@ def pm(ws, sid):
 
 @pytest.fixture
 def ai(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake"); monkeypatch.setenv("AI_READS", "all")
     calls = []
     def use(*answers):
         left = list(answers)
@@ -94,3 +94,13 @@ def test_the_ai_may_hand_over_the_finish_date_while_asking(ai, pm, ws, sid):
     ai({"action": "ask", "question": "Photos?", "date": db.day(-2), "reason": "x"}, {"action": "ask", "question": "Photos?", "date": "2999-01-01", "reason": "x"})
     go(pm, ws, sid, "parso ho gaya"); assert flow.stage(ws, sid)["done_on"] == db.day(-2)
     go(pm, ws, sid, "ok"); assert flow.stage(ws, sid)["done_on"] == db.day(-2)
+
+def test_the_ai_is_asked_only_when_the_rules_are_unsure(ai, monkeypatch, pm, ws, sid):
+    calls = ai({"action": "blocked", "why": "labour", "reason": "The workers went home."}); monkeypatch.delenv("AI_READS")
+    for text in ("3 din aur lagenge", "ho gaya", "steel nahi aaya", "1 week delay, drawings late"): assert agent.decide(pm, flow.stage(ws, sid), text)["by"] == "rules"
+    assert not calls; go(pm, ws, sid, "mazdoor gaon chale gaye hain"); assert len(calls) == 1 and flow.stage(ws, sid)["status"] == "blocked"
+    assert db.row("SELECT who FROM history WHERE action='chose: blocked'")["who"] == "SiteYes AI"
+
+def test_what_the_ai_gets_from_the_check_replies():
+    asked = lambda f: [r["text"] for r in check_agent.json.loads((check_agent.Path(check_agent.__file__).parent / f).read_text(encoding="utf-8")) if not agent.only_proof(r["text"]) and not agent.clear(r["text"])]
+    assert asked("replies.json") == ["ok sir"] and len(asked("hard_replies.json")) == 7

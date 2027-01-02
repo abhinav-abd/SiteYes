@@ -6,7 +6,7 @@ from test_agent import go, pm       # noqa: F401
 
 @pytest.fixture
 def groq(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "gsk_test"); monkeypatch.setenv("GROQ_MODELS", "openai/big, qwen/small"); llm.resting.clear(); sent = []
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test"); monkeypatch.setenv("GROQ_MODELS", "openai/big, qwen/small"); monkeypatch.setenv("AI_READS", "all"); llm.resting.clear(); sent = []
     def answer(*replies):
         left = list(replies)
         def post(url, headers=None, json=None, timeout=None):

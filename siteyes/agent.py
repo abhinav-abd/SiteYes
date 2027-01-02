@@ -94,10 +94,17 @@ def only_proof(said):
     """No words about the work: just photos, a file, or a certificate's number. The AI is not needed for these."""
     return not re.sub(r"cert\w*|number|\bno\b|architect'?s?|[\W_]", "", said.lower().replace((rules.number(said) or "\0").lower(), ""))
 
+def clear(said, hint=None):
+    """The fixed rules can read this for certain, so the AI is not needed. It gets the rest: words they do not know, two lengths of time in one reply, or an "after that"."""
+    if os.environ.get("AI_READS") == "all": return False
+    t = rules.clean(said)
+    many = len(re.findall(r"\b(?:\d+|" + "|".join(rules.NUM) + r") ?(?:day|din|divas|week|haft|month|mahin)", t)) > 1 or re.search(r"\b(uske baad|us ?ke baad|after that|phir batata|then i will tell|tyanantar)\b", t)
+    return rules.read(said, hint)[0] not in (None, "unsure") and not many
+
 def decide(p, s, latest=""):
     said, photos, cert, done, failed = latest, len(flow.photos(s)), flow.cert_ok(s), s["done_on"], False
     choice = None
-    if not only_proof(said) and allowed(s["ws"]):
+    if not only_proof(said) and not clear(said, p["step"]) and allowed(s["ws"]):
         messages = [{"role": "user", "content": f"<stage>{facts(p, s, said)}</stage>"}]
         for attempt in (1, 2):
             try:

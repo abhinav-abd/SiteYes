@@ -241,7 +241,7 @@ def carry_out(p, s, choice):
     """The only actions there are. act() refuses anything that is not allowed."""
     kind, why = choice["action"], choice.get("reason", "")
     ws, sid = s["ws"], s["id"]
-    flow.log(ws, sid, "SiteYes", "chose: " + kind.replace("_", " "), why)
+    flow.log(ws, sid, "SiteYes AI" if choice.get("by") == "ai" else "SiteYes", "chose: " + kind.replace("_", " "), why)
     if kind == "ask":
         if choice.get("date"): db.run("UPDATE stages SET done_on=? WHERE id=?", choice["date"], sid)
         s = flow.stage(ws, sid)
