@@ -179,6 +179,12 @@ def named(options, text):
     floor = lambda s: (m := re.search(r"(\d+)\w\w floor", s["name"].lower())) and int(m[1])
     return [(p, s) for p, s in options if (not floors or floor(s) in floors) and (not said_tower or s["tower"].lower() in said_tower) and (not works or work(s) in works)]
 
+def exact(s, text):
+    """He wrote the tower and the floor or work, like "Tower 1 6th floor plumbing finished today". Then there is nothing to ask."""
+    low, tower = rules.clean(text), re.sub(r"^(tower|block|wing) ?", "", s["tower"].lower())
+    floor, work = re.search(r"(\d+)\w\w floor", s["name"].lower()), re.sub(r"^(\d+\w\w|ground) floor ", "", s["name"].lower())
+    return bool(re.search(rf"\b(tower|block|wing) ?{re.escape(tower)}\b", low) and (not floor or floor[1] in [a or b for a, b in re.findall(_FLOOR, low)]) and work in low)
+
 def settle(p, sid, latest=""):
     """After his photos, files and words are in, choose one next action and do it."""
     s = db.row("SELECT * FROM stages WHERE id=?", sid)

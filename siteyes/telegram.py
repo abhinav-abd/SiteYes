@@ -171,15 +171,17 @@ def on_message(m):
     if (m.get("voice") or m.get("audio")) and (to_call or m.get("reply_to_message") or any(p["role"] == "manager" for p in people)): return repeat(people, m)       # it comes back as words when he taps Yes
     if (options := choosing(chat)) and options[0][0]["role"] == "manager" and not m.get("reply_to_message"):       # "Which stage is this about?" is still open, so nothing goes to a stage yet
         found = talk.named(options, text) if text else None
-        if found and len(found) == 1:       # he typed the answer. "Tower A" is only that, and "Tower A finished" says more
+        before = [x for x in held[chat] if found and talk.named(options, x.get("text") or x.get("caption") or "") not in (None, found)]
+        if before: unused(chat)     # what he sent was about a stage he named, and this is about another one
+        elif found and len(found) == 1:       # he typed the answer. "Tower A" is only that, and "Tower A finished" says more
             if rules.read(text)[0] and not m.get("photo") and not m.get("document"):      # a whole new sentence, so his earlier words do not count for this stage
                 old = [x for x in held[chat] if not x.get("photo") and not x.get("document")]
                 held[chat] = [x for x in held[chat] if x not in old] + [m]
                 if any(rules.read(x.get("text") or "")[0] not in (None, rules.read(text)[0]) for x in old): api("sendMessage", chat_id=chat, text=f"I did not use {what_waits(old)}. If it still counts, send it again with the tower and floor.")
             elif m.get("photo") or m.get("document"): held[chat].append(m)
             return picked(chat, *found[0])
-        if found != [] : return pick(chat, m, options, "Which stage is this about?")
-        unused(chat)        # he names something else
+        elif found != []: return pick(chat, m, options, "Which stage is this about?")
+        else: unused(chat)        # he names something else
     done = finished_lately(people, text)
     if not m.get("photo") and not m.get("document"):
         if talking and (s := talk.disputed(talking, text)): return talk.dispute(talking, s, text) and None
@@ -279,8 +281,11 @@ def elsewhere(people, m, text):
     if found is None or not (m.get("photo") or m.get("document") or kind and (found or when or kind == "finished")): return None        # "labour shifted to 3rd floor" is only a detail
     waiting = [x for x in mine if x[1]["status"] == "manager"]
     now = [x for x in mine if x[0]["stage_id"] == x[1]["id"] and (x[0]["step"] or x[1]["status"] == "manager")] or (waiting if len(waiting) == 1 else [])
-    if any(s["id"] == n["id"] for _, s in found for _, n in now): return None
-    if len(found) == 1 and not now:
+    if any(s["id"] == n["id"] for _, s in found for _, n in now):
+        who, s = found[0]
+        if len(found) > 1 or who["id"] == next(p["id"] for p in people if p["role"] == "manager"): return None
+        return () if not m.get("photo") and not m.get("document") and form.typed(who, text) else take(who, s, m, text) or ()        # the other manager on this phone, and he named his stage
+    if len(found) == 1 and (not now or talk.exact(found[0][1], text)):
         db.run("UPDATE people SET stage_id=?, step=NULL WHERE id=?", found[0][1]["id"], found[0][0]["id"])
         return take(db.row("SELECT * FROM people WHERE id=?", found[0][0]["id"]), found[0][1], m, text) or ()
     options = found + [x for x in now if x not in found] or waiting

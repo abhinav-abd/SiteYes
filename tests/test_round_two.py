@@ -82,3 +82,12 @@ def test_moving_a_manager_to_another_tower(asha, monkeypatch):
     told = []; monkeypatch.setattr(talk, "send", lambda p, text, *a: told.append(text) or 1); ws = db.row("SELECT id FROM workspaces ORDER BY id DESC LIMIT 1")["id"]
     pid = flow.add_person(ws, "John", "manager", "A", "+91 98200 11111"); db.run("UPDATE people SET chat_id=5 WHERE id=?", pid)
     asha.form("/people", what="tower", id=pid, tower="C"); assert db.row("SELECT tower FROM people WHERE id=?", pid)["tower"] == "C" and "now the contact for Tower C" in told[-1] and "no longer for Tower A" in told[-1]
+
+def test_a_full_name_needs_no_question(tg, ws, sid, john):
+    ask(ws, sid); ask(ws, john); tg.tap(1, f"fin:{john}"); tg.msg(1, "Tower B 7th floor slab finished today"); assert flow.stage(ws, sid)["done_on"] and not flow.stage(ws, john)["done_on"]
+    tg.msg(1, photos=4); assert (shots(ws, sid), shots(ws, john)) == (4, 0)
+    tg.msg(1, "Tower A 2nd floor painting finished today"); tg.msg(1, photos=4); assert (shots(ws, sid), shots(ws, john)) == (4, 4)
+
+def test_photos_held_for_one_stage_never_follow_news_about_another(tg, ws, sid, john):
+    ask(ws, sid); ask(ws, john); tg.tap(1, f"fin:{john}"); tg.msg(1, "7th floor finished today"); assert tg.said(1)[-1] == "Which stage is this about?"
+    tg.msg(1, photos=4); tg.msg(1, "Tower A painting finished today"); assert (shots(ws, sid), shots(ws, john)) == (0, 0) and any("I did not use “7th floor finished today” and 4 photos" in t for t in tg.said(1)) and flow.stage(ws, john)["done_on"]
