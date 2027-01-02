@@ -29,10 +29,21 @@ def contact(s):
 
 def press(s, buttons): return [(t, f"{d}:{s['id']}") for t, d in buttons]
 
+def unsent(s, p):
+    """Why the question is still not with him, as things are now: no manager ("none"), not on Telegram ("join"), or Telegram failed ("retry")."""
+    if s["status"] != "manager" or not (s["question"] or "").startswith("Not delivered"): return None
+    return "none" if not p else "retry" if p["chat_id"] else "join"
+
+def reached(s):
+    """He has it now, so his day to answer starts now."""
+    if (s["question"] or "").startswith("Not delivered"):
+        db.run("UPDATE stages SET question=NULL, alerted=NULL, quiet_since=?, due=? WHERE id=? AND status='manager'", db.stamp(), db.day(flow.DAYS["manager"]), s["id"])
+
 def announce(s, intro="", later=False):
     """Ask the project manager. Records it when he cannot be reached."""
     p = contact(s)
     if p and p["step"] in form.STEPS: step(p, None)       # a new question replaces the open one
+    if p and p["chat_id"] and unsent(s, p): s = {**s, "due": db.day(flow.DAYS["manager"])}
     when = f"Please reply by {db.nice(s['due'])}." if s["due"] and s["due"] >= db.today().isoformat() else "Please reply today."
     start = (intro + "\n" if intro else "") + (f"Sent back by the CRM team: {s['sent_back']}\n" if s["sent_back"] else "")
     if s["done_on"]:        # he already said it is finished, so ask only for what is left
@@ -41,7 +52,9 @@ def announce(s, intro="", later=False):
     else: text, buttons = f"{start}Is {title(s)} finished?\n{when}", (("Finished", "fin"), ("Not yet", "when"), ("Blocked", "why"))
     if later: buttons = (*buttons, ("Later", "later"))
     if p and (p["chat_id"] or sample(s["ws"])):
-        if tell(p, text, s, press(s, buttons)): return True
+        if tell(p, text, s, press(s, buttons)):
+            reached(s)
+            return True
         why = f"{p['name']} could not be reached on Telegram"
     else: why = f"{p['name']} has not joined Telegram yet" if p else "no project manager is added"
     db.run("UPDATE stages SET question=? WHERE id=?", f"Not delivered: {why}.", s["id"])
@@ -241,12 +254,16 @@ def due(s, day, todo):
         nobody(s, p)
         todo["call"].append(s)
 
+def silent(p, name):
+    return f"No reply from {name} for 1 day" if p and p["chat_id"] else f"{p['name']} has not joined Telegram yet, so there is no reply" if p else "No project manager is added, so there is no reply"
+
 def nobody(s, p):
     """One day without a reply: the CRM team should call."""
     db.run("UPDATE stages SET alerted=? WHERE id=?", db.stamp(), s["id"])
     name = p["name"] if p else "the project manager"
-    flow.log(s["ws"], s["id"], "SiteYes", "no reply", f"No reply from {name} for 1 day")
+    said = silent(p, name)
+    flow.log(s["ws"], s["id"], "SiteYes", "no reply", said)
     events.track(s["ws"], "no_reply")
-    mail.queue(s, "NO REPLY", note=f"No reply from {name} for 1 day. Please call{' ' + p['phone'] if p and p['phone'] else ''}")
+    mail.queue(s, "NO REPLY", note=f"{said}. Please call{' ' + p['phone'] if p and p['phone'] else ''}")
 
 from . import agent, daily, flats, form   # last, because they use this module
