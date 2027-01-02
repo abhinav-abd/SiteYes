@@ -20,6 +20,11 @@ def words(*texts):
     """Joins what he typed. A bare "Labour" is already the reason."""
     return " / ".join(dict.fromkeys(t for t in texts if t and t.lower() not in ("other", *flow.CAUSES)))[:1000]
 
+def reason(kind, said):
+    """"Labour. Two gangs left". "Other" says nothing once he has told us what it is."""
+    named = ",".join(k for k in (kind or "").split(",") if k != "other") if said else kind
+    return ". ".join(x for x in (flow.causes(named), said) if x)
+
 def fresh(s): return db.row("SELECT * FROM stages WHERE id=?", s["id"])
 
 def sofar(s):
@@ -32,7 +37,7 @@ def put(s, **new):
     db.run(f"UPDATE delays SET {','.join(k + '=?' for k in new)} WHERE id=?", *new.values(), flow.last_delay(s["id"])["id"])
     if s["status"] == "blocked":
         d = sofar(s)
-        db.run("UPDATE stages SET blocked=? WHERE id=?", ". ".join(x for x in (flow.causes(d["kind"]), words(d["words"])) if x) or "No reason given", s["id"])
+        db.run("UPDATE stages SET blocked=? WHERE id=?", reason(d["kind"], words(d["words"])) or "No reason given", s["id"])
 
 def starts(restart): return "" if not restart else "Work is going on." if restart == "now" else f"Work starts {db.nice(restart)}."
 
@@ -52,6 +57,9 @@ def after(d, n):
 QUESTION = {"cause": "What is the reason? Tick one or more, or type it.", "restart": "When will work start again? Tap one, or type a date.",
             "finish": "When will it finish? Tap one, or type a date.", "change": "What should I change?"}
 
+WHAT = "What is the reason? Please type it in a few words, like: heavy rain."
+NOTHING = r"(ok(ay)?|yes|no|ha+n?|ji|nahi|hmm+|thanks?|thank you)\W*"      # not a reason
+
 def put_question(p, s, step, lead=""):
     talk.step(p, step, s["id"])
     talk.tell(p, (lead + "\n" if lead else "") + QUESTION[step], s, talk.press(s, buttons(s, step)))
@@ -70,7 +78,7 @@ def ask(p, s, lead=""):
 
 def alert(s):
     d = sofar(s)
-    talk.alert(s, " ".join(x for x in (f"{title(s)}, reason: {flow.causes(d['kind'])}.", words(d["words"]), starts(d["restart"])) if x))
+    talk.alert(s, " ".join(x for x in (f"{title(s)}, reason: {reason(d['kind'], words(d['words']))}.", starts(d["restart"])) if x))
 
 def filling(p, s): return s["status"] == "manager" and (s["draft"] or p["step"] in STEPS and p["stage_id"] == s["id"])
 
@@ -97,12 +105,13 @@ def tick(p, s, kind):
         events.track(s["ws"], "manager_replied")
         talk.carry_out(p, s, {"action": "blocked", "why": kind.title(), "kind": kind, "reason": "The project manager tapped the reason.", "ticking": True})
         talk.step(p, "cause", s["id"])
-        return talk.tell(p, "You can tick more than one reason, then tap Done.", fresh(s))
+        return talk.tell(p, WHAT if kind == "other" else "You can tick more than one reason, then tap Done.", fresh(s))
     if s["status"] not in ("planned", "blocked", "manager") or s["status"] != "manager" and not flow.last_delay(s["id"]): return talk.tell(p, "This stage has already moved on.", s)
     chosen = [k for k in (sofar(s).get("kind") or "").split(",") if k]
     if kind != "done":
         put(s, kind=kinds(*([k for k in chosen if k != kind] if kind in chosen else chosen + [kind])))
-        return talk.step(p, "cause", s["id"])
+        talk.step(p, "cause", s["id"])
+        return talk.tell(p, WHAT, s) if kind == "other" and kind not in chosen else None
     if not chosen: return talk.tell(p, "Tick at least one reason, or type it.", s)
     talk.said(p, s, "Done")
     if s["status"] != "manager": alert(s)
@@ -139,7 +148,11 @@ def typed(p, text):
     news = kind == "later" and when and not (start and bare and step == "restart") and (not cause or re.search(rules.LENGTH, t) or re.search(r"slab|finish|complet|done|ready|ho ja|hoga|tak|\bend", t))
     finished = kind == "finished" and re.search(rules.DONE, t) and not cause
     known = s and s["status"] in ("planned", "blocked", "manager") and (s["status"] == "manager" or flow.last_delay(s["id"])) and not (s["status"] == "manager" and step in ("confirm", "more"))
-    if not known or finished or news and s["status"] != "manager" and (old or not bare) or not (cause or start or news) and len(text) < 8:
+    if known and step == "cause" and sofar(s).get("kind") == "other" and not words(sofar(s).get("words")) and re.fullmatch(NOTHING, t):
+        talk.tell(p, WHAT, s)
+        return True
+    told = known and step == "cause" and "other" in (sofar(s).get("kind") or "") and len(text) > 2 and not re.fullmatch(NOTHING, t)      # "Rain", after he tapped Other
+    if not known or finished or news and s["status"] != "manager" and (old or not bare) or not (cause or start or news) and len(text) < 8 and not told:
         talk.step(p, None)
         return False
     talk.said(p, s, text)

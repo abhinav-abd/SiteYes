@@ -48,13 +48,45 @@ $('pics').innerHTML = [
   sky + '<path d="M14 14L32 8V50H14Z" fill="#8d8b83"/><path d="M32 8L48 15V50H32Z" fill="#d3d1c8"/><path d="M14 22L32 17 48 23M14 31L32 27 48 32M14 40L32 38 48 41" stroke="#43534b" stroke-width="2.4" fill="none"/>'
 ].map((x, i) => `<svg viewBox="0 0 60 50" role="img" aria-label="${['Slab from above', 'Column steel', 'Supports below', 'Tower from outside'][i]}">${x}</svg>`).join('');
 
-// ---- the story: each chat appears as it is reached. Without this script it is simply there ----
-if ('IntersectionObserver' in window) {
-  const seen = new IntersectionObserver((all) => all.forEach((x) => { if (x.isIntersecting) { x.target.classList.remove('off'); seen.unobserve(x.target); } }), { rootMargin: '0px 0px -18% 0px' });
-  document.querySelectorAll('.how .chat').forEach((x) => { if (x.getBoundingClientRect().top > innerHeight) { x.classList.add('off'); seen.observe(x); } });
-}
+// ---- "How it works" and "Questions" open on top of the page, so the page itself never scrolls ----
+// The story plays like a real chat on two screens: what the CRM team sees, and the project manager's phone.
+// Without this script, or with reduced motion, it is all there at once.
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, how = $('how'), dots = document.createElement('p'); let timer = 0;
+const lines = [...how.querySelectorAll('[data-n]')].sort((a, b) => a.dataset.n - b.dataset.n), pane = (x) => x.closest('.pane').id.slice(1);
+dots.innerHTML = '<i></i><i></i><i></i>'; dots.className = 'dots'; dots.setAttribute('aria-hidden', 'true');
+const look = (who) => { for (const w of ['crm', 'pm']) { $('p' + w).hidden = w !== who; $('w' + w).classList.toggle('on', w === who); $('w' + w).setAttribute('aria-pressed', w === who); } };
+const end = (x) => { x.scrollTop = x.scrollHeight; };
+const field = (text) => { $('box').textContent = text || 'Message'; $('box').classList.toggle('on', !!text); };
+const say = (x) => { x.hidden = false; if (x.dataset.now) $('now').textContent = x.dataset.now; end(x.parentElement); };
+const stop = () => { clearTimeout(timer); dots.remove(); field(''); $('doing').textContent = 'bot'; $('doing').className = ''; };
+const finish = () => { stop(); for (const x of lines) say(x); $('again').textContent = 'Play again'; };
+const play = () => {
+  if (calm) { finish(); look('pm'); return; }
+  stop(); lines.forEach((x) => { x.hidden = true; }); how.classList.add('play'); $('again').textContent = 'Show all'; $('now').textContent = lines[0].dataset.now; look('crm');
+  const wait = (ms, go) => { timer = setTimeout(go, ms); };
+  const next = (n) => {
+    if (n === lines.length) return wait(1500, finish);
+    const x = lines[n], who = pane(x), moved = n && pane(lines[n - 1]) !== who, show = () => { stop(); say(x); next(n + 1); };
+    if (moved) return wait(1900, () => { look(who); end(x.parentElement); if (x.dataset.now) $('now').textContent = x.dataset.now; wait(500, () => turn(x, show)); });      // time to read, then the other screen
+    wait(n ? 700 : 300, () => turn(x, show));
+  };
+  const turn = (x, show) => {
+    if (x.matches('.card,time')) return wait(x.matches('.card') ? 300 : 900, show);
+    if (!x.matches('.me')) { x.before(dots); $('doing').textContent = 'typing…'; $('doing').className = 'busy'; end(x.parentElement); return wait(900, show); }
+    const text = x.dataset.box || x.firstChild.textContent; let k = 0;      // he types it in the message box, then sends it
+    const key = () => { field(text.slice(0, ++k)); wait(k < text.length ? 45 : 450, k < text.length ? key : show); }; key();
+  };
+  next(0);
+};
+$('wcrm').onclick = () => { finish(); look('crm'); $('now').textContent = 'What your CRM team sees'; };
+$('wpm').onclick = () => { finish(); look('pm'); $('now').textContent = 'What your project manager sees'; };
+look('crm');
+$('again').onclick = () => $('again').textContent === 'Show all' ? finish() : play();
+document.querySelectorAll('.more a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); $(a.hash.slice(1)).showModal(); if (a.hash === '#how') play(); }));
+document.querySelectorAll('dialog').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('.x')) { e.preventDefault(); d.close(); } }));
+$('how').addEventListener('close', stop);
 
-// ---- a floor hangs from the crane, and scrolling lowers it into place ----
+// ---- a floor hangs from the crane, and is lowered into place once ----
 const HANG = 92, ease = (t) => t * t * (3 - 2 * t);
 const corners = [[0, 0], [W, 0], [W, D], [0, D]].map(([a, b]) => P(a, b, (START + 1) * H).split(',').map(Number)), lift = H * S * .97, under = $('d' + (START - 1));
 $('cam').setAttribute('transform', `translate(0 ${lift.toFixed(1)})`);
@@ -63,11 +95,10 @@ const paint = (t) => {
   $('f' + START).setAttribute('transform', `translate(0 ${up.toFixed(1)})`); under.style.opacity = 1 - Math.max(0, Math.min(1, t * 2.5 - 1));
   $('hook').setAttribute('d', `M385 34V${y.toFixed(1)}` + (t < 1 ? corners.map(([a, b]) => `M385 ${y.toFixed(1)}L${a} ${(b + dy).toFixed(1)}`).join('') : ''));
 };
-// it must land while the roof is still on screen, so the distance depends on where the roof is
-const far = () => Math.max(60, Math.min(260, $('f' + START).getBoundingClientRect().top + scrollY - 40)), still = matchMedia('(prefers-reduced-motion:reduce)');
-let reach = far(), at = -1, raf = 0;
-const goal = () => still.matches ? 1 : Math.max(0, Math.min(1, scrollY / reach));
-const tick = () => { raf = 0; const g = goal(); at = at < 0 || still.matches ? g : at + (g - at) * .14; if (Math.abs(g - at) < .004) at = g; paint(at); if (at !== g) raf = requestAnimationFrame(tick); };
-const wake = () => { if (!raf) raf = requestAnimationFrame(tick); };
-addEventListener('scroll', wake, { passive: true }); addEventListener('resize', () => { paint(1); reach = far(); wake(); paint(Math.max(0, at)); }); tick();
+if (matchMedia('(prefers-reduced-motion:reduce)').matches) paint(1);
+else {
+  let from = 0; paint(0);
+  const step = (now) => { from = from || now; const t = Math.max(0, Math.min(1, (now - from - 600) / 2400)); paint(t); if (t < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
 }

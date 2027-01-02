@@ -8,7 +8,7 @@ from test_telegram import PDF, tg       # noqa: F401
 
 def test_the_home_page_shows_what_the_app_really_says(tg, ws, monkeypatch):
     page = Path("siteyes/static/site.html").read_text(encoding="utf-8")
-    story = re.sub(r"<small>.*?</small>", "", page[page.index('id="how"'):page.index('class="ask wrap"')])
+    story = re.sub(r"<small>.*?</small>", "", page.replace("’", "'")[page.index('id="how"'):page.index('id="ask"')])
     at = lambda d, h: monkeypatch.setattr(db, "now", lambda: datetime(2027, 1, d, h, 0, tzinfo=db.IST))
     says = lambda chat, text: text in tg.said(chat)[-1] and text in story
     at(10, 10); sid = flow.add_stage(ws, "B", "7th floor slab", "2027-01-10", 1.9, 18); talk.announce(flow.act(ws, sid, "crm", "ask"))
@@ -17,7 +17,7 @@ def test_the_home_page_shows_what_the_app_really_says(tg, ws, monkeypatch):
     tg.msg(1, "15 tak ho jayega"); assert says(5, "Tower B, 7th floor slab is delayed. Was 10 Jan, now 15 Jan.")
     n = len(tg.said(1)); at(14, 9); talk.clock(); assert len(tg.said(1)) == n, "it waits for the day he gave"
     at(15, 9); talk.clock(); assert len(tg.said(1)) == n + 1 and says(1, "Is Tower B, 7th floor slab finished?"), "nobody pressed anything"
-    tg.msg(1, "ho gaya, kal cast hua", photos=4); assert "certificate" in tg.said(1)[-1]
+    tg.msg(1, "ho gaya, kal cast hua", photos=4); assert says(1, "Got the photos. Last thing: send the architect's certificate, as a PDF or a photo.")
     tg.msg(1, "AC-042", **PDF); assert says(5, "Tower B, 7th floor slab is ready for demand. ₹1.9 cr from 18 flats is waiting.")
     for words in ("labour kam hai, time lagega", "15 tak ho jayega", "ho gaya, kal cast hua"): assert words in story
 

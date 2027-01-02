@@ -204,4 +204,4 @@ def decide(photos, cert, text, hint=None, done=None, name="slab"):
     if done or photos or cert or kind == "finished":
         question, buttons = next_question(photos, cert, done, name)
         return {"action": "ask", "question": question, "buttons": buttons, "date": done or "", "reason": f"Missing: {need if done else 'the finish date'}."}
-    return {"action": "ask", "question": "Is it finished? Tap one, or type the new date.", "buttons": (("Finished", "fin"), ("Not finished", "when"), ("Blocked", "why")), "reason": "The reply was not clear."}
+    return {"action": "ask", "question": "Is it finished? Tap one, or type the new date.", "buttons": (("Finished", "fin"), ("Not yet", "when"), ("Blocked", "why")), "reason": "The reply was not clear."}
