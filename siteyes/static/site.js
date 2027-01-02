@@ -26,13 +26,28 @@ const floor = (i) => {
 const deck = (n) => { const z = n * H; let s = poly('sh', [.9, 1, z], [2.7, 1, z], [2.7, 1.9, z], [.9, 1.9, z]) + box(1.1, .8, z, 1.6, .8, .22, 'bL', 'bR', 'slL');
   for (const [x, y] of [[.3, .3], [2.9, .3], [5.6, .3], [.3, 3.6], [2.9, 3.6], [5.6, 3.6], [5.6, 2]]) for (const [a, b] of [[0, 0], [.17, 0], [0, .17], [.17, .17]]) s += line('bar', [x + a, y + b, z], [x + a, y + b, z + .72]);
   const [x, y] = P(4.1, 2.1, z).split(',').map(Number); // engineer
-  return s + `<g transform="translate(${x} ${y})"><path d="M-46 6L-4 -5L10 3L-30 16Z" fill="#0b1f17" opacity=".2"/><path d="M-9 0V-24H-1V0ZM2 0V-24H10V0Z" fill="#0a2a1e"/><path d="M-13 -22V-46Q-13 -54 -4 -54H6Q14 -54 14 -46V-22Z" fill="#ff6b2c"/><path d="M-13 -38H14M-5 -54V-22M7 -54V-22" stroke="#fff4c9" stroke-width="3.4"/><circle cx="1" cy="-62" r="8" fill="#9a6240"/><path d="M-11 -65A12 11 0 0 1 12 -65H16V-61H-11Z" fill="#fff"/><path d="M14 -46L25 -36L20 -30L12 -36Z" fill="#e4571b"/><rect x="21" y="-43" width="8" height="13" rx="1.500" fill="#0a2a1e"/></g>`; };
+  return s + `<g transform="translate(${x} ${y})"><path d="M-46 6L-4 -5L10 3L-30 16Z" fill="#0b1f17" opacity=".2"/><path d="M-9 0V-24H-1V0ZM2 0V-24H10V0Z" fill="#0a2a1e"/><path d="M-13 -22V-46Q-13 -54 -4 -54H6Q14 -54 14 -46V-22Z" fill="#ff6b2c"/><path d="M-13 -38H14M-5 -54V-22M7 -54V-22" stroke="#fff4c9" stroke-width="3.4"/><circle cx="1" cy="-62" r="8" fill="#9a6240"/><path d="M-12 -65A13 13 0 0 1 13 -65H18V-60H-12Z" fill="#ffc52e" stroke="#0a2a1e" stroke-width="1.500"/><path d="M14 -46L25 -36L20 -30L12 -36Z" fill="#e4571b"/><rect x="21" y="-43" width="8" height="13" rx="1.500" fill="#0a2a1e"/></g>`; };
 const lattice = (x, y0, y1, w, n) => { const h = (y1 - y0) / n; let d = `M${x} ${y0}V${y1}M${x + w} ${y0}V${y1}`; for (let i = 0; i < n; i++) { const y = y0 + i * h; d += `M${x} ${y}H${x + w}M${i % 2 ? x : x + w} ${y}L${i % 2 ? x + w : x} ${y + h}`; } return d; };
 let jib = 'M-70 34H745M-30 10H640'; for (let i = 0; i < 17; i++) jib += `M${-70 + i * 40} ${34}L${-50 + i * 40} 10L${-30 + i * 40} 34`;
-const ground = poly('gd', [-3.2, -3, 0], [9.5, -3, 0], [9.5, 7, 0], [-3.2, 7, 0]) + poly('sh', [0, D, 0], [W, D, 0], [W - 2, 6.900, 0], [-3, 6.900, 0], [-3, 3, 0], [0, 0, 0]) + box(7.600, -1.500, 0, 1.300, 2.200, 1, 'hL', 'hR', 'slT') + [0, 1, 2].map((k) => box(6.900, 5.100 - k * .1, k * .22, 1.300, .9, .2, 'kL', 'kR', 'kR')).join('');
-$('tower').innerHTML = `<style>.gd{fill:#d3d1c8}.yes .gd{fill:#1d5f46}.gd{transition:fill .7s}.hL{fill:#0f4a34}.hR{fill:#17694a}.kL{fill:#8e4526}.kR{fill:#b7603a}</style>
+const ground = poly('gd', [-4.6, -3, 0], [9.5, -3, 0], [9.5, 7, 0], [-4.6, 7, 0]) + poly('sh', [0, D, 0], [W, D, 0], [W - 2, 6.900, 0], [-3, 6.900, 0], [-3, 3, 0], [0, 0, 0]) + box(7.600, -1.500, 0, 1.300, 2.200, 1, 'hL', 'hR', 'slT') + [0, 1, 2].map((k) => box(6.900, 5.100 - k * .1, k * .22, 1.300, .9, .2, 'kL', 'kR', 'kR')).join('');
+// the CRM team's small office at the foot of the tower. Its front is open, so she can be seen at her desk
+const office = () => {
+  const a = -3.9, b = -.5, y = 1.7, d = 1.9, h = 2.5, at = (x, z) => P(x, y + d, z).split(',').map(Number), [sx, sy] = at(a + .42, 1.98), [px, py] = at(a + 1.9, .22);
+  return poly('sh', [a - .5, y + d, 0], [b, y + d, 0], [b - .4, y + d + .7, 0], [a - .9, y + d + .7, 0]) + L('oL', a, b, 0, h, y + d) + R('oR', y, y + d, 0, h, b) + L('oI', a + .2, b - .2, .1, 1.85, y + d) + L('oW', a + .38, a + .95, 1, 1.6, y + d)
+    + ''
+    + `<g transform="translate(${px} ${py}) scale(1.150)"><path d="M-21 -2V-31Q-20 -43 -8 -44H8Q20 -43 21 -31V-2Z" fill="#2f7fb8"/><path d="M-5 -49H5V-41L0 -36L-5 -41Z" fill="#8a5636"/><circle cy="-57" r="11.500" fill="#9a6240"/><path d="M-12.500 -50Q-16 -71 0 -71.500Q16 -71 12.500 -50Q11 -61 3 -64Q-8 -62 -12.500 -50Z" fill="#1d1512"/><circle cx="-3" cy="-73" r="5.500" fill="#1d1512"/></g>`
+    + L('oD', a + .6, b - .35, .1, .62, y + d) + poly('oT', [a + .6, y + d - .3, .62], [b - .35, y + d - .3, .62], [b - .35, y + d, .62], [a + .6, y + d, .62])
+    + `<path d="M${px + 16} ${py - 8}l24 14v-19l-24 -14z" fill="#dfe6e2" stroke="#0a2a1e" stroke-width="2"/>`
+    + `<text transform="matrix(.866 .5 0 1 ${sx} ${sy})" class="oN">CRM team</text>`
+    + box(a - .12, y - .12, h, b - a + .24, d + .24, .14, 'slL', 'slR', 'slT') + line('bar2', [-2.2, 2.65, h + .14], [-2.2, 2.65, h + .75]);
+};
+const from = P(-2.2, 2.65, 3.25).split(',').map(Number), [mx, my] = P(4.1, 2.1, (START + ADD) * H).split(',').map(Number);      // her antenna, and where he stands
+$('tower').innerHTML = `<style>.oL{fill:#0f4a34}.oR{fill:#17694a}.oI{fill:#fff0c9}.oW{fill:#ffd98a}.oG{fill:#8fb0b5}.oD{fill:#b7603a}.oT{fill:#d9825a}.oN{font:800 27px Archivo,sans-serif;fill:#fff}.bar2{stroke:#0a2a1e;stroke-width:4}.link{fill:none;stroke:#0a2a1e;stroke-width:4;stroke-dasharray:3 11;stroke-linecap:round}.say text{font:750 31px Archivo,sans-serif;text-anchor:middle}.gd{fill:#d3d1c8}.yes .gd{fill:#1d5f46}.gd{transition:fill .7s}.hL{fill:#0f4a34}.hR{fill:#17694a}.kL{fill:#8e4526}.kR{fill:#b7603a}</style>
 <path class="steel" d="${jib}M640 10L668 -40L745 34M668 -40L200 10"/><rect x="700" y="34" width="42" height="40" fill="#b9b7ae"/>
-<g id="cam"><path class="steel" d="${lattice(650, -900, 560, 34, 40)}"/>${ground}${Array.from({ length: START + ADD }, (_, i) => `<g class="fl" id="f${i}">${floor(i)}<g id="d${i}">${i >= START - 1 ? deck(i + 1) : ''}</g></g>`).join('')}</g><path class="hook" id="hook"/>`;
+<g id="cam"><path class="steel" d="${lattice(650, -900, 560, 34, 40)}"/>${ground}${office()}${Array.from({ length: START + ADD }, (_, i) => `<g class="fl" id="f${i}">${floor(i)}<g id="d${i}">${i >= START - 1 ? deck(i + 1) : ''}</g></g>`).join('')}</g><path class="hook" id="hook"/>
+<path class="link" id="link"/><circle id="dot" r="8" fill="#0a2a1e"/>
+<g class="say" id="up" opacity="0"><rect x="-84" y="-29" width="168" height="54" rx="27" fill="#fff" stroke="#0a2a1e" stroke-width="3"/><text y="9" fill="#0b1f17">Finished?</text></g>
+<g class="say" id="down" opacity="0"><rect x="-62" y="-29" width="124" height="54" rx="27" fill="#0f4a34"/><path d="M-42 -3l9 9 16 -17" fill="none" stroke="#8ff0b8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><text x="19" y="9" fill="#fff">Yes</text></g>`;
 $('f' + (START + ADD - 1)).classList.add('wait');
 
 // ---- far city ----
@@ -95,10 +110,22 @@ const paint = (t) => {
   $('f' + START).setAttribute('transform', `translate(0 ${up.toFixed(1)})`); under.style.opacity = 1 - Math.max(0, Math.min(1, t * 2.5 - 1));
   $('hook').setAttribute('d', `M385 34V${y.toFixed(1)}` + (t < 1 ? corners.map(([a, b]) => `M385 ${y.toFixed(1)}L${a} ${(b + dy).toFixed(1)}`).join('') : ''));
 };
-if (matchMedia('(prefers-reduced-motion:reduce)').matches) paint(1);
+// the line from her office to him, and a message on its way. It follows him while his floor moves
+const wire = $('link'), still = matchMedia('(prefers-reduced-motion:reduce)').matches, smooth = (a, b, t) => ease(Math.max(0, Math.min(1, (t - a) / (b - a))));
+const string = (t) => { const y = my + lift - 66 + (1 - ease(t)) * -HANG; wire.setAttribute('d', `M${from[0]} ${from[1] + lift}C${from[0] - 90} ${from[1] + lift - 170} ${from[0]} ${y - 190} ${mx - 20} ${y}`); $('dot').setAttribute('cx', from[0]); $('dot').setAttribute('cy', from[1] + lift); };
+const fly = (id, k, show) => { const p = wire.getPointAtLength(wire.getTotalLength() * k); $(id).setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`); $(id).setAttribute('opacity', show); };
+// one round, in seconds: the floor comes down, she asks, he says yes, and the crane lifts the next one
+const ROUND = 11.5;
+const frame = (t) => {
+  const down = t < 9.3 ? smooth(.4, 2.8, t) : 1 - smooth(9.3, 11.3, t); paint(ease(down) === 1 ? 1 : down); string(down);
+  fly('up', .12 + .55 * smooth(3.1, 4.7, t), smooth(2.9, 3.2, t) - smooth(5.6, 5.9, t));
+  fly('down', .67 - .55 * smooth(6.3, 7.9, t), smooth(6, 6.3, t) - smooth(8.9, 9.2, t));
+};
+if (still) { paint(1); string(1); fly('down', .5, 1); }
 else {
-  let from = 0; paint(0);
-  const step = (now) => { from = from || now; const t = Math.max(0, Math.min(1, (now - from - 600) / 2400)); paint(t); if (t < 1) requestAnimationFrame(step); };
-  requestAnimationFrame(step);
+  let t = 0, last = 0, held = false; frame(0);
+  const go = (now) => { const open = document.querySelector('dialog[open]'); if (last && !open && !held) { t = (t + Math.min(.1, (now - last) / 1000)) % ROUND; frame(t); } last = now; requestAnimationFrame(go); };
+  $('tower').addEventListener('click', () => { held = !held; });      // tap the picture to stop or start it
+  requestAnimationFrame(go);
 }
 }
