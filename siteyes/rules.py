@@ -3,7 +3,7 @@ They never guess: when a reply is unclear they ask."""
 import re
 from datetime import date, timedelta
 from . import db, stages
-from .flow import PHOTOS_NEEDED
+from .flow import CAUSES, PHOTOS_NEEDED
 
 MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
 DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6, "somvar": 0, "somwar": 0, "mangalvar": 1, "mangalwar": 1,
@@ -23,12 +23,13 @@ DEVA_DATE = {"जनवरी": "jan", "जानेवारी": "jan", "फ�
              "सोमवार": "somvar", "मंगलवार": "mangalvar", "मंगळवार": "mangalvar", "बुधवार": "budhvar", "गुरुवार": "guruvar", "गुरूवार": "guruvar", "शुक्रवार": "shukravar", "शनिवार": "shanivar", "रविवार": "ravivar", "इतवार": "ravivar",
              "तारीख": "tarikh", "तारखे": "tarikh", "दो": "do", "दोन": "don", "तीन": "teen", "चार": "char", "पांच": "panch", "पाँच": "panch", "पाच": "panch", "दस": "das", "दहा": "das"}
 
-NOT = r"\b(not|nahi|nahin|nai|nahiye|n't|isn'?t|baki|baaki|pending|incomplete|adhura|half|remaining|abhi tak)\b"
-BLOCK = r"\b(block(ed)?|stuck|stopped|ruka|ruk gaya|band|shortage|(approve|approval) nahi|(ka |ke )?wait kar|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike|(drawings?|material|labou?r|steel|cement|approval) (abhi |ka |ki |ke )?(problem|issue|late|pending|not|nahi|nahin|delay(ed)?|baki)|(problem|issue) (hai|with|of))\b"
+PART = r"(?<!\d)\d{1,2}(\.\d+)? ?(%|percent|per cent|pratishat|takke)|\b(almost|nearly|partly|partially|half|aadha|aadhi|adha|ardha|ardhe|thoda baki|jab|when)\b"       # "80% complete" is not finished
+NOT = r"\b(not|nhi|nahi|nahin|nai|nahiye|n't|isn'?t|baki|baaki|pending|incomplete|adhura|half|remaining|abhi tak)\b"
+BLOCK = r"\b(block(ed)?|stuck|stopped|kharab|kharaab|breakdown|broke down|ruka|ruk gaya|band|shortage|(approve|approval) nahi|(ka |ke )?wait kar|no (steel|cement|labour|labor|material|power|water)|waiting for|material nahi|steel nahi|cement nahi|labour nahi|labor nahi|kamgar nahi|strike|(drawings?|material|labou?r|steel|cement|approval) (abhi |ka |ki |ke )?(problem|issue|late|pending|not|nahi|nahin|delay(ed)?|baki)|(problem|issue) (hai|with|of))\b"
 LENGTH = r"\b(\d+|ek|do|don|teen|tin|char|one|two|three|four) ?(day|din|divas|week|haft|month|mahin)"
 LATE = r"\b(delay(ed)?|late|postponed?|extend(ed)?|shift(ed)?|deri|ushir)\b"
-DONE = r"\b(done|finished|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho chuka|zal[ea]|jhal[ea]|zhal[ea]|pura|poora|cast hua|cast (yesterday|today|on)|casted|over|khatam|ready)\b"
-FUTURE = r"\b(will|hoga|hogi|ho ?jaye?ga|hojayega|jayega|jaega|hoil|hou jail|karenge|tak|by|expected|lagega|lagenge|more|next|udya|tomorrow|in \d+|(new|revised|naya|nayi|nai|navin) (date|tarikh|tareekh)|(date|tarikh) (is|shifted|moved|change[ds]?))\b"
+DONE = r"\b(done|finished|finsh?ed|finishd|finised|complt?e?d|complited|compleated|compelted|completed?|complete|ho ?gaya|hogaya|ho ?gya|ho chuka|zal[ea]|jhal[ea]|zhal[ea]|pura|poora|cast hua|cast (yesterday|today|on)|casted|over|khatam|ready)\b"
+FUTURE = r"\b(will|hoga|hogi|ho ?jaye?ga|hojayega|jayega|jaega|hoil|hou jail|karenge|tak|by|expected|lagega|lagenge|more|next|udya|tomorrow|tonight|\w+(?:ega|egi|enge|unga|aychay|aycha)|in \d+|(new|revised|naya|nayi|nai|navin) (date|tarikh|tareekh)|(date|tarikh) (is|shifted|moved|change[ds]?))\b"
 
 _MON = "|".join(MONTHS)
 ORDINAL = {w: i + 1 for i, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split())}
@@ -118,6 +119,8 @@ def find_date(text, future):
     if m := re.search(r"\b(\d{1,2}|" + "|".join(NUM) + r")\s*(?:more |aur |or )?(?:month|mahin)", text):
         return _months(now, sign * (int(m[1]) if m[1].isdigit() else NUM[m[1]]))
     if re.search(r"\b(today|aaj|aj)\b", text) or not future and re.search(r"\b(abhi|just now)\b", text): return now
+    if re.search(r"\b(month ?end|end of (the |this )?month|(month|mahin\w*) (ke |ka |chya )?(end|akhir|aakhir|shevat)\w*)\b", text): return (now.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    if future and re.search(r"\b(sham|shaam|raat|tonight|evening|sandhyakali)\b", text): return now
     if re.search(r"\b(next week|agle hafte|pudhchya athvadyat)\b", text): return now + timedelta(days=7)
     for word, n in DAYS.items():
         if re.search(rf"\b{word}{WEEKDAY.get(word, '[a-z]*')}\b", text):
@@ -157,10 +160,12 @@ def read(text, hint=None):
     t = clean(text)
     if not t: return None, None
     end = about_finish(t)
+    if hint != "why" and re.fullmatch(r"(yes|yeah|yep|ya|haa?n?|ho|hoy|ji|ji haa?n|haa?n ji|ho na|✅)[ .!]*", t): return "finished", None      # to "Is it finished?"
+    if hint != "why" and re.fullmatch(r"(no|nope|na|naa)[ .!]*", t): return "later", None
     if hint == "why": return "blocked", None
     # a delay with a date is a new date, even when a reason comes with it. "Late, but cast yesterday" is finished
     late, done_late = re.search(LATE, t), False
-    if late and re.search(DONE, t) and not re.search(NOT, t) and not re.search(FUTURE, t) and not re.search(LENGTH, t):
+    if late and re.search(DONE, t) and not re.search(NOT, t) and not re.search(PART, t) and not re.search(FUTURE, t) and not re.search(LENGTH, t):
         if not re.search(r"\b(cast(ed)?|done|finished|completed|pura|poora|zal[ea])\b", t): return None, None
         done_late = True
     elif late and (when := find_date(end, True)): return "later", when
@@ -168,7 +173,9 @@ def read(text, hint=None):
         when = find_date(end, True) if re.search(FUTURE, t) else None
         return ("later", when) if when else ("blocked", None)
     if late and not done_late: return "later", None
-    unfinished = re.search(NOT, t)
+    # "steel kal aayega": the day is when the steel comes, not when the work ends
+    if re.search(r"\b(aaye?ga|aayegi|aane wala|aa raha|milega|milegi|com(e|es|ing)|arriv\w*|reach\w*|deliver\w*|yeil|yenar|yetil)\b", t) and re.search("|".join(CAUSES.values()), t) and not re.search(ENDS, t): return "later", None
+    unfinished = re.search(NOT, t) or re.search(PART, t)
     if hint == "when" or unfinished or (re.search(FUTURE, t) and not re.search(r"\b(ho ?gaya|hogaya|cast hua|done|finished|completed|zal[ea])\b", t)):
         when = find_date(end, True)
         return ("later", when) if when or unfinished or hint == "when" or re.search(FUTURE, t) else (None, None)
@@ -180,6 +187,11 @@ def read(text, hint=None):
         return "finished", when
     if re.search(LENGTH, t) and not re.search(r"\b(ago|pehle|pahle|back|before)\b", t): return "later", find_date(end, True)       # a bare "1 week" is how long it still needs
     if when := find_date(end, False):
+        # "kal" is yesterday or tomorrow, and "Monday" the last one or the next. After "When did the work finish?" it is the past
+        if hint != "fin" and not re.search(_DAY, end):
+            if re.search(r"\b(hai|hain|hona|hone|karna|ahe|aahe|planned|scheduled)\b", t) and not re.search(r"\b(hua|hui|gaya|gayi|tha|thi)\b", t): return "later", find_date(end, True)
+            if re.search(r"\b(kal|parso|parson|parwa)\b", t) and not re.search(r"\b(hua|hui|gaya|gayi|tha|thi)\b", t): return "unsure", None
+            if not re.search(r"\b(yesterday|kaal|today|aaj|aj|hua|hui|gaya|gayi)\b", t): return "later", find_date(end, True)
         if when < db.today() - timedelta(days=180): when = find_date(end, True)       # "7 Jan" typed in December is next month
         return "finished" if when <= db.today() else "later", when
     if end != t and not re.search(r"\b(started|began|resumed|restarted)\b", t): return "later", None       # only when work resumes
@@ -207,6 +219,8 @@ def next_question(photos, cert, done, name="slab"):
 def decide(photos, cert, text, hint=None, done=None, name="slab"):
     """One action, in the same shape the agent uses. done is the finish date he already gave."""
     kind, when = read(text, hint)
+    if kind == "unsure": return {"action": "ask", "question": "Is it finished? “Kal” can mean yesterday or tomorrow.", "buttons": (("Finished yesterday", "d1"), ("Not yet", "when")), "reason": "Kal can be yesterday or tomorrow."} if re.search(r"\bkal\b", clean(text)) else \
+        {"action": "ask", "question": "Is it finished? Tap one, or type the date.", "buttons": (("Finished", "fin"), ("Not yet", "when")), "reason": "The day can be before or after today."}
     if kind == "blocked": return {"action": "blocked", "why": text.strip()[:200], "reason": "The project manager says the work is blocked."}
     if kind == "later":
         if when: return {"action": "move_date", "date": when.isoformat(), "reason": f"The project manager gave a new date, {db.nice(when.isoformat())}."}

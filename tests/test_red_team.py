@@ -8,10 +8,16 @@ def day(y, m, d): return f"{y}-{m:02}-{d:02}"
 
 @pytest.mark.parametrize("text, kind, when", [("2 months late, no labour", "later", day(2027, 3, 2)), ("1 month late because of rain", "later", day(2027, 2, 2)), ("2 mahine lagenge", "later", day(2027, 3, 2)), ("2 महीने लगेंगे", "later", day(2027, 3, 2)),
     ("Slab done by 5 Jan", "later", day(2027, 1, 5)), ("done by 20 Mar", "later", day(2027, 3, 20)), ("done by monday", "later", day(2027, 1, 4)), ("finished on monday", "finished", day(2026, 12, 28)), ("done by yesterday", "finished", day(2027, 1, 1)),
-    ("new date 20 March, labour problem", "later", day(2027, 3, 20)), ("2 mahine late, labour nahi hai", "later", day(2027, 3, 2)), ("ho gaya 15 Nov", "finished", day(2026, 11, 15)), ("mon tak", "later", day(2027, 1, 4))])
+    ("new date 20 March, labour problem", "later", day(2027, 3, 20)), ("2 mahine late, labour nahi hai", "later", day(2027, 3, 2)), ("ho gaya 15 Nov", "finished", day(2026, 11, 15)), ("mon tak", "later", day(2027, 1, 4)),
+    ("80% complete", "later", None), ("100% complete", "finished", None), ("aadha ho gaya", "later", None), ("almost done", "later", None), ("casting kal hai", "later", day(2027, 1, 3)), ("slab kal padega", "later", day(2027, 1, 3)), ("kal", "unsure", None),
+    ("kal cast hua", "finished", day(2027, 1, 1)), ("haan", "finished", None), ("no", "later", None), ("month end", "later", day(2027, 1, 31)), ("finshed", "finished", None), ("steel kal aayega", "later", None), ("mixer kharab hai", "blocked", None)])
 def test_dates(monkeypatch, text, kind, when):
     from datetime import datetime
     monkeypatch.setattr(db, "now", lambda: datetime(2027, 1, 2, 10, 0, tzinfo=db.IST)); k, w = rules.read(text); assert (k, w and w.isoformat()) == (kind, when)
+
+def test_kal_is_asked_about_and_monday_depends_on_the_question(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "kal"); assert "can mean yesterday or tomorrow" in tg.said(1)[-1] and "Tower B, 7th floor slab" in tg.said(1)[-1] and not flow.stage(ws, sid)["done_on"]
+    tg.tap(1, f"fin:{sid}"); tg.msg(1, "kal"); assert flow.stage(ws, sid)["done_on"] == db.day(-1) and "finished " in tg.said(1)[-1]
 
 def owner(): return db.row("SELECT id FROM workspaces ORDER BY id DESC LIMIT 1")["id"]
 def cert(b, rule): return b.form("/account", what="cert", cert=rule).text

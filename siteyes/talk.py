@@ -48,7 +48,7 @@ def reached(s, p):
 def announce(s, intro="", later=False):
     """Ask the project manager. Records it when he cannot be reached."""
     p = contact(s)
-    if p and p["step"] in form.STEPS: step(p, None)       # a new question replaces the open one
+    if p and p["step"] in (*form.STEPS, "fin"): step(p, None)       # a new question replaces the open one
     if p and p["chat_id"] and unsent(s, p): s = {**s, "due": db.day(flow.DAYS["manager"])}
     when = f"Please reply by {db.nice(s['due'])}." if s["due"] and s["due"] >= db.today().isoformat() else "Please reply today."
     start = (intro + "\n" if intro else "") + (f"Sent back by the CRM team: {s['sent_back']}\n" if s["sent_back"] else "")
@@ -107,7 +107,7 @@ def tap(p, s, what):
     db.run("UPDATE stages SET quiet_since=?, alerted=NULL WHERE id=?", db.stamp(), s["id"])
     if what == "fin":
         said(p, s, "Finished")
-        step(p, None, s["id"])
+        step(p, "fin", s["id"])
         if flats.open_(s): return flats.ask(p, s)
         if s["done_on"]: return settle(p, s["id"])
         return tell(p, f"{title(s)}:\n{rules.next_question(0, None, None)[0]}", s, press(s, rules.WHEN))
