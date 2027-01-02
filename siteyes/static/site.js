@@ -48,13 +48,32 @@ $('pics').innerHTML = [
   sky + '<path d="M14 14L32 8V50H14Z" fill="#8d8b83"/><path d="M32 8L48 15V50H32Z" fill="#d3d1c8"/><path d="M14 22L32 17 48 23M14 31L32 27 48 32M14 40L32 38 48 41" stroke="#43534b" stroke-width="2.4" fill="none"/>'
 ].map((x, i) => `<svg viewBox="0 0 60 50" role="img" aria-label="${['Slab from above', 'Column steel', 'Supports below', 'Tower from outside'][i]}">${x}</svg>`).join('');
 
-// ---- the story: each chat appears as it is reached. Without this script it is simply there ----
-if ('IntersectionObserver' in window) {
-  const seen = new IntersectionObserver((all) => all.forEach((x) => { if (x.isIntersecting) { x.target.classList.remove('off'); seen.unobserve(x.target); } }), { rootMargin: '0px 0px -18% 0px' });
-  document.querySelectorAll('.how .chat').forEach((x) => { if (x.getBoundingClientRect().top > innerHeight) { x.classList.add('off'); seen.observe(x); } });
-}
+// ---- "How it works" and "Questions" open on top of the page, so the page itself never scrolls ----
+// The story plays like a real chat: dots while someone types, then the message. Without this script, or with reduced motion, it is all there at once.
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, chat = $('chat'), lines = [...chat.children], dots = document.createElement('p'); let timer = 0;
+dots.innerHTML = '<i></i><i></i><i></i>'; dots.setAttribute('aria-hidden', 'true');
+const turn = (x) => { if (x.dataset.who) for (const w of ['crm', 'pm']) $('w' + w).classList.toggle('on', x.dataset.who === w); if (x.dataset.now) $('now').textContent = x.dataset.now; };      // whose turn it is
+const say = (x) => { x.hidden = false; turn(x); chat.scrollTop = chat.scrollHeight; };
+const stop = () => { clearTimeout(timer); dots.remove(); };
+const finish = () => { stop(); lines.forEach(say);  $('again').textContent = 'Play again'; };
+const play = () => {
+  stop(); if (calm) { finish(); chat.scrollTop = 0; return; }
+  lines.forEach((x) => { x.hidden = true; }); chat.classList.add('play'); turn(lines[1]); $('again').textContent = 'Show all';
+  const next = (n) => {
+    if (n === lines.length) return finish();
+    const x = lines[n], day = x.tagName === 'TIME', crm = x.matches('.crm,.app'), last = lines[n - 1], wait = last && last.matches('.app') ? 1500 : 600, then = (ms) => { timer = setTimeout(() => { dots.remove(); say(x); next(n + 1); }, ms); };
+    if (day) return then(n ? 2200 : 200);      // the days in between
+    if (crm) return then(n === 1 ? 300 : 1300);
+    timer = setTimeout(() => { dots.className = x.classList.contains('me') ? 'me dots' : 'dots'; x.before(dots); chat.scrollTop = chat.scrollHeight; then(x.classList.contains('me') ? 1300 : 800); }, wait);
+  };
+  next(0);
+};
+$('again').onclick = () => $('again').textContent === 'Show all' ? finish() : play();
+document.querySelectorAll('.more a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); $(a.hash.slice(1)).showModal(); if (a.hash === '#how') play(); }));
+document.querySelectorAll('dialog').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('.x')) { e.preventDefault(); d.close(); } }));
+$('how').addEventListener('close', stop);
 
-// ---- a floor hangs from the crane, and scrolling lowers it into place ----
+// ---- a floor hangs from the crane, and is lowered into place once ----
 const HANG = 92, ease = (t) => t * t * (3 - 2 * t);
 const corners = [[0, 0], [W, 0], [W, D], [0, D]].map(([a, b]) => P(a, b, (START + 1) * H).split(',').map(Number)), lift = H * S * .97, under = $('d' + (START - 1));
 $('cam').setAttribute('transform', `translate(0 ${lift.toFixed(1)})`);
@@ -63,11 +82,10 @@ const paint = (t) => {
   $('f' + START).setAttribute('transform', `translate(0 ${up.toFixed(1)})`); under.style.opacity = 1 - Math.max(0, Math.min(1, t * 2.5 - 1));
   $('hook').setAttribute('d', `M385 34V${y.toFixed(1)}` + (t < 1 ? corners.map(([a, b]) => `M385 ${y.toFixed(1)}L${a} ${(b + dy).toFixed(1)}`).join('') : ''));
 };
-// it must land while the roof is still on screen, so the distance depends on where the roof is
-const far = () => Math.max(60, Math.min(260, $('f' + START).getBoundingClientRect().top + scrollY - 40)), still = matchMedia('(prefers-reduced-motion:reduce)');
-let reach = far(), at = -1, raf = 0;
-const goal = () => still.matches ? 1 : Math.max(0, Math.min(1, scrollY / reach));
-const tick = () => { raf = 0; const g = goal(); at = at < 0 || still.matches ? g : at + (g - at) * .14; if (Math.abs(g - at) < .004) at = g; paint(at); if (at !== g) raf = requestAnimationFrame(tick); };
-const wake = () => { if (!raf) raf = requestAnimationFrame(tick); };
-addEventListener('scroll', wake, { passive: true }); addEventListener('resize', () => { paint(1); reach = far(); wake(); paint(Math.max(0, at)); }); tick();
+if (matchMedia('(prefers-reduced-motion:reduce)').matches) paint(1);
+else {
+  let from = 0; paint(0);
+  const step = (now) => { from = from || now; const t = Math.max(0, Math.min(1, (now - from - 600) / 2400)); paint(t); if (t < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
 }
