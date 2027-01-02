@@ -91,3 +91,6 @@ def test_a_full_name_needs_no_question(tg, ws, sid, john):
 def test_photos_held_for_one_stage_never_follow_news_about_another(tg, ws, sid, john):
     ask(ws, sid); ask(ws, john); tg.tap(1, f"fin:{john}"); tg.msg(1, "7th floor finished today"); assert tg.said(1)[-1] == "Which stage is this about?"
     tg.msg(1, photos=4); tg.msg(1, "Tower A painting finished today"); assert (shots(ws, sid), shots(ws, john)) == (0, 0) and any("I did not use “7th floor finished today” and 4 photos" in t for t in tg.said(1)) and flow.stage(ws, john)["done_on"]
+
+def test_an_album_with_a_caption_counts_all_its_photos(tg, ws, sid):
+    ask(ws, sid); tg.msg(1, "done today", photos=4); assert [x["detail"] for x in story(flow.stage(ws, sid)) if x["action"] in ("wrote", "sent")] == ["done today", "4 photos"]

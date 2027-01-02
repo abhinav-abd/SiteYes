@@ -68,6 +68,7 @@ def story(s):
     """What happened, with the project manager's own words, so a wrong reading can be seen."""
     did = db.rows("SELECT at,who,action,detail,id,seq FROM history WHERE stage_id=? AND action NOT LIKE 'chose: ask' ORDER BY id DESC LIMIT 30", s["id"])
     wrote = db.rows("SELECT m.at,COALESCE(p.name,m.who,'Project manager') who,'wrote' action,m.text detail,m.photos,m.id,m.seq FROM messages m LEFT JOIN people p ON p.id=m.person_id WHERE m.stage_id=? AND m.mine=1 AND (m.text<>'' OR m.photos>0) ORDER BY m.id DESC LIMIT 30", s["id"])
+    wrote = [x for m in wrote for x in ([{**m, "detail": ""}, {**m, "photos": 0}] if m["photos"] and m["detail"] else [m])]       # a caption is one line, its photos another
     for m in wrote: m["detail"] = m["detail"] or f"{m['photos']} photo{'s' if m['photos'] != 1 else ''}"
     lines, order = [], lambda x: (x["at"], 1, x["seq"]) if x["seq"] else (x["at"], 0, 0 if x["action"] in ("added", "ask", "not delivered", "delivered") else 1 if x["action"] == "wrote" else 2)
     for x in sorted(wrote[::-1] + did[::-1], key=order):
