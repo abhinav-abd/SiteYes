@@ -65,4 +65,4 @@ def test_a_question_open_on_another_stage_is_still_answered(tg, ws, sid):
 
 def test_the_history_holds_his_own_words(tg, ws, sid):
     from siteyes.web import story
-    finish(tg, ws, sid); lines = [(x["who"], x["action"], x["detail"]) for x in story(flow.stage(ws, sid))]; assert ("Dev", "wrote", "ho gaya today") in lines and ("Dev", "sent", "3 photos") in lines and ("Dev", "wrote", "AC-1") in lines
+    finish(tg, ws, sid); lines = [(x["who"], x["action"], x["detail"]) for x in story(flow.stage(ws, sid))]; assert ("Dev", "wrote", "ho gaya today") in lines and ("Dev", "sent", "4 photos") in lines and ("Dev", "wrote", "AC-1") in lines
