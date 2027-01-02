@@ -71,7 +71,7 @@ const steps = (i) => {
   if (i.st === 'planned') return '';
   const asked = i.st !== 'draft', raised = i.st === 'raised', fin = !!i.fin || raised, cert = i.needcert || i.hascert, share = fin ? 1 : (Math.min(4, i.photos.length) + (i.hascert ? 1 : 0)) / (cert ? 5 : 4);
   const list = [['Asked', asked ? 1 : 0], ['Finished', fin || i.done ? 1 : 0], ['Proof', share], ['Raised', raised ? 1 : 0]], now = list.findIndex(([, v]) => v < 1);
-  return `<ol class="steps${i.alert || i.st === 'blocked' ? ' stop' : ''}">${list.map(([t, v], k) => `<li class="${v === 1 ? 'on' : k === now ? 'now' : ''}" ${k === now ? 'aria-current="step"' : ''}><i><i style="width:${Math.round(v * 100)}%"></i></i>${t}${v === 1 ? '<span class="sr">, done</span>' : ''}</li>`).join('')}</ol>`;
+  return `<ol class="steps${i.alert || i.st === 'blocked' ? ' stop' : ''}">${list.map(([t, v], k) => `<li class="${v === 1 ? 'on' : k === now ? asked ? 'now' : 'next' : ''}" ${k === now ? 'aria-current="step"' : ''}><i><i style="width:${k === now && asked && !v ? 100 : Math.round(v * 100)}%"></i></i>${t}${v === 1 ? '<span class="sr">, done</span>' : ''}</li>`).join('')}</ol>`;
 };
 const proof = (i) => i.hascert ? `<p>${i.certpdf ? `<a href="${esc(i.certurl)}" target="_blank" rel="noopener">Certificate ${esc(i.cert || '')}</a>` : `<button type="button" class="link flush" data-a="look" data-v="${i.photos.length}">Certificate ${esc(i.cert || '')}</button>`}</p>` : '';
 const many = (n) => n ? `${n} flat${n > 1 ? 's' : ''}` : '';
@@ -91,7 +91,9 @@ const ICON = {
   block: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M8 12h8"/>', proof: '<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.400"/>', done: '<path d="M4 12.500l5.500 5.500L20 6.500"/>',
   late: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.500l3.500 2"/>', due: '<path d="M4 6h16v14H4zM4 10.500h16M8 3v4M16 3v4"/>', raised: '<path d="M7 5h10M7 9.500h10M7 5h3.500q4 0 4 4.300T10.500 13.500H7l7 6.500"/>' };
 const state = (i) => i.st === 'raised' ? 'raised' : i.st === 'crm' ? 'done' : i.st === 'blocked' ? 'block' : i.alert ? 'quiet' : i.st === 'manager' ? i.done ? 'proof' : 'asked' : i.moved ? 'late' : 'due';
-const icon = (i, big) => `<span class="ic ${mark(i)}${big ? ' big' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[state(i)]}</svg></span>`;
+// green is completed, amber is in progress, grey is not started, red is stuck
+const TONE = { quiet: 'l', block: 'l', done: 'd', raised: 'd', asked: 'a', proof: 'a', late: 'a', due: '' };
+const icon = (i, big) => `<span class="ic ${TONE[state(i)]}${big ? ' big' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[state(i)]}</svg></span>`;
 // one block of text to paste into the CRM's remarks
 const full = (d) => new Date(d.slice(0, 10) + 'T00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const forCRM = (i) => { const m = i.moved, why = m && [(m.kind || '').split(',').filter(Boolean).map((k) => REASON[k]).join(', '), m.words].filter(Boolean).join(': '); return [`Stage: ${i.m}`, i.units && !i.m.includes(', flat') && `Flats: ${i.units.replaceAll(',', ', ')}`,
@@ -116,7 +118,7 @@ const units = () => {
   return `<div class="units"><svg viewBox="0 0 56 58" aria-hidden="true"><path class="${late ? 'l' : n ? '' : 'z'}" d="M6 58V5q0-4 4-4h36q4 0 4 4v53H33V47H23v11z"/><rect x="11" y="7" width="34" height="23" rx="2" fill="#fff"/><path d="M12 35h7v7h-7zM24.500 35h7v7h-7zM37 35h7v7h-7z" fill="#fff" opacity=".85"/><text x="28" y="25" text-anchor="middle" ${n > 99 ? 'font-size="15"' : ''}>${n}</text></svg><div><h1>${n ? `<span class="sr">${n}</span> stage${n > 1 ? 's' : ''} waiting` : 'Nothing waiting'}</h1><p>${small || `${many} stage${many > 1 ? 's' : ''} in all`}</p></div></div>`;
 };
 const back = (i) => { const t = chosen && items.find((x) => x.t === chosen); return `<div class="back"><button type="button" data-a="all" aria-label="Back to ${t ? `Tower ${esc(tname(t))}` : 'all stages'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg></button><h1>${esc(i.m)}</h1></div>`; };
-const listed = (x, k, l, name = x.m) => `<button type="button" class="row" data-a="open" data-v="${x.id}">${icon(x)}<b>${esc(name)}</b><span>${cr(x.amt)}</span><small ${x.alert || x.st === 'blocked' ? 'class="late"' : ''}>${status(x)}</small></button>`;
+const listed = (x, k, l, name = x.m) => `<button type="button" class="row" data-a="open" data-v="${x.id}">${icon(x)}<b>${esc(name)}</b><span>${cr(x.amt)}</span><small class="${x.alert || x.st === 'blocked' ? 'late' : mine(x) ? 'mine' : ''}">${status(x)}</small></button>`;
 const whom = (verb, i) => i.pm ? `<span>${verb} ${esc(i.pm)}</span><small>Project manager</small>` : `${verb} the project manager`;
 const card = (i) => {
   const crm = role === 'crm', talks = crm || role === 'sales', off = crm && i.st !== 'raised' ? ask === 'remove' ? `<div class="note" id="gone"><b>Remove ${esc(i.m)}?</b><p>Its photos, certificate, calls and messages are deleted too. This cannot be undone.</p><div class="act">${btn('gone', 'Remove it')}${btn('nocall', 'Keep it', 'alt')}</div></div>` : fold('tools', 'More', `<p class="tools">${btn('copy', 'Copy for CRM', 'link')}${i.amt ? '' : btn('cash', 'Add an amount', 'link')}${btn('remove', 'Remove this stage', 'link')}</p>`) : crm ? `<p class="tools">${btn('copy', 'Copy for CRM', 'link')}</p>` : '', warn = i.q ? `<p class="note"><b>Please check</b>${esc(i.q)}</p>` : '', calling = talks && ask === 'call', end = heard(i) + story(i) + off, offer = talks && !calling ? btn('call', 'Log a call', 'alt') : '';
