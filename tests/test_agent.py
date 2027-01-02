@@ -104,3 +104,7 @@ def test_the_ai_is_asked_only_when_the_rules_are_unsure(ai, monkeypatch, pm, ws,
 def test_what_the_ai_gets_from_the_check_replies():
     asked = lambda f: [r["text"] for r in check_agent.json.loads((check_agent.Path(check_agent.__file__).parent / f).read_text(encoding="utf-8")) if not agent.only_proof(r["text"]) and not agent.clear(r["text"])]
     assert asked("replies.json") == ["ok sir"] and len(asked("hard_replies.json")) == 7
+
+@pytest.mark.parametrize("text", ["concrete dal diya parso", "naya maal aane mein dus din lagenge, uske 2 din baad khatam"])
+def test_the_ai_never_moves_a_date_it_had_to_guess(ai, monkeypatch, pm, ws, sid, text):
+    ai({"action": "move_date", "date": db.day(4), "reason": "x"}); monkeypatch.delenv("AI_READS"); was = flow.stage(ws, sid)["plan"]; go(pm, ws, sid, text); assert flow.stage(ws, sid)["plan"] == was and flow.stage(ws, sid)["status"] == "manager"

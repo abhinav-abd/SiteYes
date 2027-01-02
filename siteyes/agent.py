@@ -94,11 +94,13 @@ def only_proof(said):
     """No words about the work: just photos, a file, or a certificate's number. The AI is not needed for these."""
     return not re.sub(r"cert\w*|number|\bno\b|architect'?s?|[\W_]", "", said.lower().replace((rules.number(said) or "\0").lower(), ""))
 
+def lengths(t): return len(re.findall(r"\b(?:\d+|" + "|".join(rules.NUM) + r") ?(?:day|din|divas|week|haft|month|mahin)", t))
+
 def clear(said, hint=None):
     """The fixed rules can read this for certain, so the AI is not needed. It gets the rest: words they do not know, two lengths of time in one reply, or an "after that"."""
     if os.environ.get("AI_READS") == "all": return False
     t = rules.clean(said)
-    many = len(re.findall(r"\b(?:\d+|" + "|".join(rules.NUM) + r") ?(?:day|din|divas|week|haft|month|mahin)", t)) > 1 or re.search(r"\b(uske baad|us ?ke baad|after that|phir batata|then i will tell|tyanantar)\b", t)
+    many = lengths(t) > 1 or re.search(r"\b(uske baad|us ?ke baad|after that|phir batata|then i will tell|tyanantar)\b", t)
     return rules.read(said, hint)[0] not in (None, "unsure") and not many
 
 def decide(p, s, latest=""):
@@ -118,6 +120,9 @@ def decide(p, s, latest=""):
                 events.track(s["ws"], "agent_failed", why="refused" if isinstance(e, Unusable) else type(e).__name__)
                 if attempt == 1 and isinstance(e, Unusable): messages = messages[:1] + [{"role": "user", "content": f"That was refused: {why}. Choose again."}]
                 if attempt == 1 and not allowed(s["ws"]): break
+    if choice and choice["action"] == "move_date" and os.environ.get("AI_READS") != "all":       # a day that can be read two ways, or two lengths to add up, is asked about. The AI got such dates wrong
+        if rules.read(said, p["step"])[0] == "unsure": choice = {**rules.decide(photos, cert, said, p["step"], done, s["name"])}
+        elif lengths(rules.clean(said)) > 1: choice = {"action": "ask", "form": True, "question": "When will it be finished? Type a date, like 2 Jan.", "reason": "He gave two lengths of time, so he is asked for the date."}
     by_ai = choice is not None
     if not by_ai: choice = plus(s, rules.decide(photos, cert, said, p["step"], done, s["name"]), said)
     elif choice["action"] == "ask" and (choice["date"] or done) and rules.missing(photos, cert):       # only proof is missing, so use our own short question
