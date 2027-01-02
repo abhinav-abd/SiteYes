@@ -69,7 +69,7 @@ def test_invites_and_roles(app, asha, monkeypatch):
     asha.form("/people", what="add", name="Sunny", role="sales")
     asha.form("/people", what="add", name="Ravi", role="manager", tower="Tower B", phone="98200-11111")
     page = asha.c.get("/people").text
-    assert "https://t.me/" in page and "Tower B, <span class="num">+91 98200 11111<" in page
+    assert "https://t.me/" in page and 'Tower B, <span class="num">+91 98200 11111<' in page
     assert "?start=" in asha.c.get("/account").text, "the CRM team can turn on Telegram alerts"
     link = re.search(r"/join/[\w-]+", page)[0]
     s = Browser(app); assert "Join Green Acres" in s.c.get(link).text
