@@ -266,7 +266,7 @@ def add_pages(app, enter, too_many):
             error(wrong) if not fix else "", token(), field("Name", "name", value=kept("name"), minlength=2, maxlength=60), options, kept("tower"), tel("phone", "Project manager’s phone", kept("code"), kept("phone"), "Not in India? Change +91."))
         managers = db.row("SELECT 1 FROM people WHERE ws=? AND role='manager'", ws)
         start = not managers or bool(wrong and not fix)
-        return page("People", Markup('<h1>People<small>{}</small></h1>{}<ul>{}</ul><div id="add">{}</div>{}').format(g.ws["name"], left, rows, fold("Add a person" if managers else "Add your project manager", "" if managers else "SiteYes asks them on Telegram", add, start), script("phone.js")), 400 if wrong else 200, nav("People"))
+        return page("People", Markup('<h1>People<small>{}</small></h1>{}<ul>{}</ul><div id="add">{}</div>{}').format(g.ws["name"], left, rows, fold("Add a person" if managers else "Add your project manager", "Project manager, CRM team or Sales" if managers else "SiteYes asks them on Telegram", add, start), script("phone.js")), 400 if wrong else 200, nav("People"))
 
     @app.route("/account", methods=["GET", "POST"])
     def account():

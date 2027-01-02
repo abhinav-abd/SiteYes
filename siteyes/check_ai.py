@@ -36,7 +36,7 @@ def ask(text, photos):
     for n in range(6):
         if patient: time.sleep(patient)
         choice = agent.decide(flow.people(ws, "manager")[0], flow.stage(ws, sid), text)
-        if not patient or choice["by"] == "ai" or choice["fallback"] or agent.only_proof(text): break
+        if not patient or choice["by"] == "ai" or choice["fallback"] or agent.only_proof(text) or agent.clear(text): break
         time.sleep(30)      # the limit for this minute was reached, so the rules answered. Ask the model again
     else: choice["fallback"] = True
     return {**choice, "action": "failed"} if choice.get("fallback") else choice
