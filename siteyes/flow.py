@@ -50,7 +50,15 @@ def new_workspace(name, sample=False):
 
 def add_person(ws, name, role, tower="", phone=""):
     _, pid = db.run("INSERT INTO people(ws,name,role,tower,phone,code) VALUES(?,?,?,?,?,?)", ws, name.strip(), role, tower.strip(), phone.strip(), secrets.token_urlsafe(12))
+    if role == "manager":       # he was removed and is added again, so what he wrote before is his
+        db.run("UPDATE messages SET person_id=? WHERE ws=? AND lower(who)=lower(?) AND person_id<0", pid, ws, name.strip())
     return pid
+
+def remove_person(p):
+    """What a project manager answered stays in the history of his stages, under his name. His phone number, chat and login go."""
+    if p["role"] == "manager": db.run("UPDATE messages SET who=?, person_id=-person_id WHERE person_id=?", p["name"], p["id"])        # the number may be given to the next person
+    else: db.run("DELETE FROM messages WHERE person_id=?", p["id"])
+    db.run("DELETE FROM people WHERE id=?", p["id"])
 
 def add_stage(ws, tower, name, plan, amount=0, flats=0, locked=False, price=0, share=0, units=()):
     """amount is what this stage asks buyers for. With price (all its flats together) and share (its % in the payment plan), it is worked out."""
@@ -146,7 +154,7 @@ def drop_file(cert):
 def photos(s): return db.rows("SELECT * FROM photos WHERE stage_id=? AND round=? ORDER BY id", s["id"], s["round"])
 
 def log(ws, sid, who, action, detail=""):
-    db.run("INSERT INTO history(ws,stage_id,at,who,action,detail) VALUES(?,?,?,?,?,?)", ws, sid, db.stamp(), who, action, detail[:300])
+    db.run("INSERT INTO history(ws,stage_id,at,who,action,detail,seq) VALUES(?,?,?,?,?,?,?)", ws, sid, db.stamp(), who, action, detail[:300], db.seq())
 
 def past(d, label="date"):
     from . import checks       # checks needs Refused from here
@@ -166,7 +174,8 @@ def act(ws, sid, role, action, who=None, **data):
 
     if action in ("ask", "early"):
         new = {"status": "manager", "due": db.day(DAYS["manager"]), "blocked": None, "question": None, "note": None, "quiet_since": db.stamp(), "done_on": None, "ask_key": None, "draft": None, "picked": None}
-        detail = f"Reply by {db.nice(new['due'])}" if action == "ask" else "The project manager wrote first"
+        asked = people(ws, "manager", s["tower"])
+        detail = f"{asked[0]['name'] + ', reply' if asked else 'Reply'} by {db.nice(new['due'])}" if action == "ask" else "The project manager wrote first"
     elif action == "remind_me":
         new = {"status": "draft"}
     elif action == "plan":

@@ -4,6 +4,8 @@ import requests
 from . import calls, daily, db, events, excel, flats, flow, form, rules, talk
 
 held = {}   # chat id -> message that arrived before we knew which stage it was about
+picks = {}  # chat id -> (when we asked "Which stage is this about?", the choices we gave)
+OPEN_PICK = 15 * 60     # seconds that question stays open
 HEARD, RIGHT = "I heard:\n", "\n\nIs this right?"
 answered = set()    # voice notes already confirmed, so a double tap counts once
 
@@ -127,14 +129,34 @@ def plan(people, m):
             if c["chat_id"]: talk.tell(c, f"{p['name']} sent a new plan: {did}. Please check the dates and amounts in SiteYes.")
 
 def pick(chat, m, options, word):
-    first = chat not in held or not (m.get("photo") or m.get("document"))       # an album gets one question, but every message gets an answer
+    first = not choosing(chat) or not (m.get("photo") or m.get("document"))       # an album gets one question, but every message gets an answer
     held.setdefault(chat, []).append(m)
     both = []       # one call often covers every stage of one project manager
     if options[0][0]["role"] == "crm":
         for _, s in options:
             n, who = len(calls.also(s)) + 1, talk.contact(s)
             if n > 1 and who["id"] not in [x[0] for x in both]: both.append((who["id"], f"All {n} stages with {who['name']}", s["id"]))
-    if first: api("sendMessage", chat_id=chat, text=word, reply_markup={"inline_keyboard": [[{"text": t, "callback_data": f"pickall:{sid}"}] for _, t, sid in both[:3]] + [[{"text": flow.title(s), "callback_data": f"pick:{s['id']}"}] for _, s in options[:8]]})
+    picks[chat] = (time.time(), options)
+    many = len({s["ws"] for _, s in options}) > 1       # two projects can have a tower with the same name
+    label = lambda s: f"{db.row('SELECT name FROM workspaces WHERE id=?', s['ws'])['name']}: {flow.title(s)}" if many else flow.title(s)
+    if first: api("sendMessage", chat_id=chat, text=word, reply_markup={"inline_keyboard": [[{"text": t, "callback_data": f"pickall:{sid}"}] for _, t, sid in both[:3]] + [[{"text": label(s), "callback_data": f"pick:{s['id']}"}] for _, s in options[:8]] + [[{"text": "None of these", "callback_data": "none:"}]]})
+
+def choosing(chat):
+    """The choices of a "Which stage is this about?" that he has not answered yet."""
+    if chat in picks and (chat not in held or picks[chat][0] < time.time() - OPEN_PICK): picks.pop(chat); held.pop(chat, None)
+    return picks[chat][1] if chat in picks else None
+
+def what_waits(kept):
+    """“painting done” and 4 photos: what he sent before we knew the stage."""
+    n, said = sum(bool(m.get("photo")) for m in kept), " / ".join(t for m in kept if (t := (m.get("text") or m.get("caption") or "").strip()))
+    files = sum(bool(m.get("document")) for m in kept)
+    return " and ".join(x for x in (f"“{said[:150]}”" if said else "", f"{n} photo{'s' if n > 1 else ''}" if n else "", f"{files} file{'s' if files > 1 else ''}" if files else "") if x)
+
+def unused(chat):
+    """He went on with something else, so what he sent before is not put on any stage. He is told, so nothing is lost quietly."""
+    kept = held.pop(chat, []) if choosing(chat) else []
+    picks.pop(chat, None)
+    if kept: api("sendMessage", chat_id=chat, text=f"I did not use {what_waits(kept)}, because I do not know which stage it is for. If it still counts, send it again with the tower and floor.")
 
 def on_message(m):
     """Returns (person, stage id, text) when a project manager's reply needs settling."""
@@ -147,6 +169,17 @@ def on_message(m):
     if not people: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
     to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
     if (m.get("voice") or m.get("audio")) and (to_call or m.get("reply_to_message") or any(p["role"] == "manager" for p in people)): return repeat(people, m)       # it comes back as words when he taps Yes
+    if (options := choosing(chat)) and options[0][0]["role"] == "manager" and not m.get("reply_to_message"):       # "Which stage is this about?" is still open, so nothing goes to a stage yet
+        found = talk.named(options, text) if text else None
+        if found and len(found) == 1:       # he typed the answer. "Tower A" is only that, and "Tower A finished" says more
+            if rules.read(text)[0] and not m.get("photo") and not m.get("document"):      # a whole new sentence, so his earlier words do not count for this stage
+                old = [x for x in held[chat] if not x.get("photo") and not x.get("document")]
+                held[chat] = [x for x in held[chat] if x not in old] + [m]
+                if any(rules.read(x.get("text") or "")[0] not in (None, rules.read(text)[0]) for x in old): api("sendMessage", chat_id=chat, text=f"I did not use {what_waits(old)}. If it still counts, send it again with the tower and floor.")
+            elif m.get("photo") or m.get("document"): held[chat].append(m)
+            return picked(chat, *found[0])
+        if found != [] : return pick(chat, m, options, "Which stage is this about?")
+        unused(chat)        # he names something else
     done = finished_lately(people, text)
     if not m.get("photo") and not m.get("document"):
         if talking and (s := talk.disputed(talking, text)): return talk.dispute(talking, s, text) and None
@@ -187,9 +220,38 @@ def on_message(m):
         if not ahead or not news: return api("sendMessage", chat_id=chat, text="Nothing is waiting for you. To report a delay early, type it here, like: 1 week delay.")
         same = chat not in held and talk.talking(ahead, text)       # still the same conversation, so do not ask
         return take(*same, m, text) if same else pick(chat, m, ahead, "Which stage is this about?")
-    chosen = [x for x in waiting if x[0]["stage_id"] == x[1]["id"]]
-    if not chosen and len(waiting) > 1: return pick(chat, m, waiting, "Which stage is this about?")
-    return take(*(chosen or waiting)[0], m, text)
+    chosen = waiting if len(waiting) == 1 else current(people, waiting, m)
+    if len(chosen) != 1: return pick(chat, m, chosen or waiting, "Which stage is this about?")
+    return take(*chosen[0], m, text)
+
+def current(people, waiting, m):
+    """The stages this message can be about. One: the stage he is already writing about, or the one his daily list is at.
+    When the last message was a new question, and others are still open, it can be any of them."""
+    ids = ",".join(str(p["id"]) for p in people if p["role"] == "manager")
+    last, wrote = (db.row(f"SELECT * FROM messages WHERE person_id IN ({ids}) {only} ORDER BY id DESC LIMIT 1") for only in ("", "AND mine=1"))
+    here = next((x for x in waiting if last and (x[0]["id"], x[1]["id"]) == (last["person_id"], last["stage_id"])), None)
+    if not here: return []
+    same = wrote and wrote["stage_id"] == here[1]["id"] or (daily.run(here[0]).get("ids") or [0])[0] == here[1]["id"]
+    found = [here] if same else [here] + [x for x in waiting if x[1]["id"] != here[1]["id"]]
+    if not m.get("photo") and not m.get("document"): return found
+    # a picture or a file: only a stage that waits for one. Someone else's floor on this phone may wait for the same thing
+    needs = lambda s: s["done_on"] and (not s["cert_file"] if m.get("document") else len(flow.photos(s)) < flow.PHOTOS_NEEDED)
+    if needs(here[1]) and not m.get("document") and flow.photos(here[1]): return [here]       # the rest of his photos
+    able = [x for x in waiting if needs(x[1]) and (x in found or x[0]["id"] != here[0]["id"])]
+    if len(found) > 1 and len(able) == 1 and not rules.read(m.get("caption") or "")[0]: return able
+    return found + [x for x in able if x not in found]
+
+def picked(chat, p, s):
+    """He said which stage it is. Everything he sent since the question goes there."""
+    picks.pop(chat, None)
+    kept, done = held.pop(chat, []), []
+    db.run("UPDATE people SET stage_id=?, step=CASE WHEN stage_id=? THEN step END WHERE id=?", s["id"], s["id"], p["id"])       # an open question about another stage is not answered by this
+    for m in kept:
+        p, now = db.row("SELECT * FROM people WHERE id=?", p["id"]), db.row("SELECT * FROM stages WHERE id=?", s["id"])
+        words = (m.get("text") or m.get("caption") or "").strip()
+        if not m.get("photo") and not m.get("document") and form.typed(p, words): continue       # the reason or date we asked him for
+        done.append(take(p, now, m, words))
+    return [d for d in done if isinstance(d, tuple)]
 
 def finished_lately(people, text):
     """(person, stage) he finished: the one he names, or the last one he wrote about in the past 3 days. He may take it back."""
@@ -277,6 +339,10 @@ def on_button(cb):
     mine = [p for p in me(chat) if s and p["ws"] == s["ws"]]
     p = next((p for p in mine if p["role"] == "manager" and p["id"] in [x["id"] for x in flow.people(s["ws"], "manager", s["tower"])]), None)
     crm = next((p for p in mine if p["role"] == "crm"), None)
+    if what == "none":
+        kept = held.pop(chat, []); picks.pop(chat, None)
+        return api("sendMessage", chat_id=chat, text=f"OK, I did not use {what_waits(kept)}. Please send it again with the tower and floor, like: Tower A, 5th floor finished." if kept else "OK. Nothing was saved from that message.")
+    if what not in ("pick", "pickall", "drop") and s and choosing(chat): unused(chat)
     if what == "drop" and p:
         held.pop(chat, None)
         return talk.tell(p, f"Good. {flow.title(s)} stays finished.", s)
@@ -284,15 +350,11 @@ def on_button(cb):
         held.pop(chat)
         return talk.take_back(p, s, " / ".join(m.get("text") or "" for m in kept)) and None
     if what == "pick" and (p or crm):
-        kept, done = held.pop(chat, []), []
-        if p:       # an open question about another stage is not answered by this
-            db.run("UPDATE people SET stage_id=?, step=CASE WHEN stage_id=? THEN step END WHERE id=?", s["id"], s["id"], p["id"])
-            p = db.row("SELECT * FROM people WHERE id=?", p["id"])
-        for m in kept:
-            words, now = (m.get("text") or m.get("caption") or "").strip(), db.row("SELECT * FROM stages WHERE id=?", s["id"])
-            if p: done.append(take(p, now, m, words))
-            else: note(crm, now, m, words)
-        return [d for d in done if isinstance(d, tuple)]
+        if chat not in held: return api("sendMessage", chat_id=chat, text="That question is closed. Please send your message again.")
+        if p: return picked(chat, p, s)
+        for m in held.pop(chat): note(crm, db.row("SELECT * FROM stages WHERE id=?", s["id"]), m, (m.get("text") or m.get("caption") or "").strip())
+        picks.pop(chat, None)
+        return None
     if what == "pickall" and crm:
         for m in held.pop(chat, []):
             try:

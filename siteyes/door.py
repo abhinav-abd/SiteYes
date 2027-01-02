@@ -229,12 +229,18 @@ def add_pages(app, enter, too_many):
             elif p and what == "phone":
                 try: db.run("UPDATE people SET phone=? WHERE id=?", checks.phone_with(f("code"), f("phone")), p["id"])
                 except flow.Refused as no: wrong, fix = str(no), p["id"]
+            elif p and what == "tower" and p["role"] == "manager":
+                try:
+                    tower = checks.tower(f("tower")) if f("tower") else ""
+                    if tower.lower() != p["tower"].lower():
+                        db.run("UPDATE people SET tower=?, step=NULL, stage_id=NULL, run=NULL WHERE id=?", tower, p["id"])
+                        if p["chat_id"]: talk.tell(p, f"Hi {p['name']}. You are now the contact for {'Tower ' + tower if tower else 'all towers'} in {g.ws['name']}" + (f", and no longer for Tower {p['tower']}." if p["tower"] and tower else "."))
+                except flow.Refused as no: wrong, fix = str(no), p["id"]
             elif p and what == "link" and p["id"] != g.person["id"]:       # the old device or password stops working
                 db.run("UPDATE people SET code=?, tgcode=NULL, chat_id=NULL, pw=NULL, step=NULL WHERE id=?", secrets.token_urlsafe(12), p["id"])
             elif p and what == "remove" and p["id"] != g.person["id"]:
                 if p["role"] == "manager" and p["chat_id"]: talk.tell(p, f"You are no longer the contact for {g.ws['name']}, so you can ignore any open question about it.")
-                db.run("DELETE FROM messages WHERE person_id=?", p["id"])
-                db.run("DELETE FROM people WHERE id=?", p["id"])
+                flow.remove_person(p)
             if not wrong: return redirect("/people")
         rows = Markup("")
         for p in db.rows("SELECT * FROM people WHERE ws=? ORDER BY CASE role WHEN 'manager' THEN 1 ELSE 2 END, id", ws):
@@ -247,8 +253,9 @@ def add_pages(app, enter, too_many):
                     t=token(), i=p["id"], b=tel(f"ph{p['id']}", "This phone number looks wrong. Type it again" if p["phone"] else "Phone", f("code") if fix == p["id"] else "", f("phone") if fix == p["id"] else "", need=True), e=error(wrong) if fix == p["id"] else "")
             waits = sum((talk.contact(s) or {}).get("id") == p["id"] for s in db.rows("SELECT * FROM stages WHERE ws=? AND status='manager'", ws)) if p["role"] == "manager" else 0
             number = Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}">{b}<button class="quiet" name="what" value="phone">Save phone</button></form>').format(t=token(), i=p["id"], b=tel(f"ph{p['id']}", "Change the phone number", "", "", need=True)) if p["role"] == "manager" and checks.phone_ok(p["phone"]) else ""
-            tools = "" if p["id"] == g.person["id"] else Markup('<details><summary>More</summary>{c}{u}<form method="post">{t}<input type="hidden" name="id" value="{i}">{l}</form><details><summary>Remove {n}</summary><form method="post">{t}<input type="hidden" name="id" value="{i}"><p>{w}This cannot be undone.</p><button class="quiet" name="what" value="remove">Yes, remove {n}</button></form></details></details>').format(
-                t=token(), i=p["id"], n=p["name"], u=number, w=f"{waits} question{'s' if waits > 1 else ''} still wait{'' if waits > 1 else 's'} for {p['name']}. " if waits else "", c=Markup("<span>Or copy this link. It works once, so send it to {} only.</span><code>{}</code>").format(p["name"], invite(p)) if p["code"] and invite(p) else "", l="" if p["code"] else Markup('<button class="quiet" name="what" value="link">New link</button>'))
+            if p["role"] == "manager": number += Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}"><label for="tw{i}">Change the tower<small>Leave empty for all towers.</small><input id="tw{i}" name="tower" maxlength="40" value="{w}"></label><button class="quiet" name="what" value="tower">Save tower</button></form>').format(t=token(), i=p["id"], w=p["tower"])
+            tools = "" if p["id"] == g.person["id"] else Markup('<details><summary>More</summary>{c}{u}<form method="post">{t}<input type="hidden" name="id" value="{i}">{l}</form><details><summary>Remove {n}</summary><form method="post">{t}<input type="hidden" name="id" value="{i}"><p>{w}{h}This cannot be undone.</p><button class="quiet" name="what" value="remove">Yes, remove {n}</button></form></details></details>').format(
+                t=token(), i=p["id"], n=p["name"], u=number, h="Past answers stay in History. " if p["role"] == "manager" else "", w=f"{waits} question{'s' if waits > 1 else ''} still wait{'' if waits > 1 else 's'} for {p['name']}. " if waits else "", c=Markup("<span>Or copy this link. It works once, so send it to {} only.</span><code>{}</code>").format(p["name"], invite(p)) if p["code"] and invite(p) else "", l="" if p["code"] else Markup('<button class="quiet" name="what" value="link">New link</button>'))
             rows += Markup("<li><b>{}</b><span>{}</span><div class=\"go\">{}{}</div></li>").format(p["name"], role, how, tools)
         still = todo(ws, g.person)
         here = [(t, u) for t, u in still if still[0][1] != "/people#add" and not t.startswith("Send ")]       # the page itself already shows the first steps
@@ -310,7 +317,7 @@ def add_pages(app, enter, too_many):
         ai = f"The project manager's replies, call notes and the stage's history, but not photos or certificates, are sent to {llm.name()} to choose the next step." if llm.name() else "Replies are read by fixed rules on our server. They are not sent to an AI company."
         voice = " Voice notes and call recordings are turned into text on our own server and are not sent to another company. SiteYes keeps the text and not the recording. Tell the other person before you record a call." if hear.ready() else f" Voice notes and call recordings are sent to {os.environ.get('SPEECH_NAME', 'Groq')} to turn them into text. SiteYes keeps the text and not the recording. Tell the other person before you record a call." if os.environ.get("SPEECH_KEY") else ""
         post = " If the CRM team turns on email updates, stage details and the project manager's message are sent to the address they chose, through Resend." if mail.on() else ""
-        return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, the project manager's phone number, Telegram chat numbers, stages, replies, notes from calls, site photos and certificates. Only people in your project can see them.</p><p>Messages to the project manager go through Telegram. {}{}{}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>We count which steps projects reach, without names, notes or photos{}. If you send us a comment about SiteYes, the SiteYes team reads it. A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai, voice, post, ", and send those counts to PostHog" if os.environ.get("POSTHOG_KEY") else ""))
+        return page("Privacy", Markup("<h1>How SiteYes keeps your data</h1><p>We keep what the product needs: names, roles, work emails, the project manager's phone number, Telegram chat numbers, stages, replies, notes from calls, site photos and certificates. Only people in your project can see them.</p><p>Messages to the project manager go through Telegram. {}{}{}</p><p>We never store buyers' names or bank details, so please keep them out of photos and notes.</p><p>We count which steps projects reach, without names, notes or photos{}. If you send us a comment about SiteYes, the SiteYes team reads it. When you remove a project manager, we delete the phone number and Telegram chat. The answers stay in the history of each stage, with the name. A CRM team member can delete the whole project from Account. Sample projects are deleted after 14 days.</p><p>This is an early version. Do not rely on it as your only record of a certificate.</p>").format(ai, voice, post, ", and send those counts to PostHog" if os.environ.get("POSTHOG_KEY") else ""))
 
     @app.route("/admin", methods=["GET", "POST"])
     def admin():

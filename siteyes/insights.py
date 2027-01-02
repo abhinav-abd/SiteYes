@@ -27,7 +27,7 @@ def report(ws, days=30):
     stages = {s["id"]: s for s in db.rows("SELECT * FROM stages WHERE ws=?", ws)}
     managers = flow.people(ws, "manager")
     mine = {sid: (talk.contact(s) or {}).get("id") for sid, s in stages.items()}
-    told = db.rows("SELECT m.person_id, m.stage_id, m.mine, m.text, m.photos, m.at FROM messages m JOIN people p ON p.id=m.person_id JOIN workspaces w ON w.id=m.ws WHERE m.ws=? AND p.role='manager' AND (m.mine=1 OR m.tg_id IS NOT NULL OR w.sample=1) AND m.at>=? ORDER BY m.id", ws, since)
+    told = db.rows("SELECT m.who, m.person_id, m.stage_id, m.mine, m.text, m.photos, m.at FROM messages m LEFT JOIN people p ON p.id=m.person_id JOIN workspaces w ON w.id=m.ws WHERE m.ws=? AND (p.role='manager' OR p.id IS NULL) AND (m.mine=1 OR m.tg_id IS NOT NULL OR w.sample=1) AND m.at>=? ORDER BY m.id", ws, since)
     calls = db.rows("SELECT stage_id FROM calls WHERE ws=? AND at>=?", ws, since)
     delays = db.rows("SELECT * FROM delays WHERE ws=? AND at>=?", ws, since)
     asked = questions(ws, since)
@@ -48,4 +48,4 @@ def report(ws, days=30):
             "raise": usual([(datetime.fromisoformat(s["raised_at"][:10]) - datetime.fromisoformat(s["finished"][:10])).days for s in stages.values() if s["raised_at"] and s["finished"] and s["raised_at"] >= since]),
             "delays": len(delays), "late": usual([n for n in late if n > 0]), "why": [{"kind": k, "n": n} for k, n in sorted(Counter(k for d in delays if d["kind"] for k in d["kind"].split(",")).items(), key=lambda x: (-x[1], x[0]))],
             "people": [{"name": p["name"], "tower": p["tower"], **part(p["id"])} for p in managers],
-            "latest": [{"id": m["stage_id"], "who": names.get(m["person_id"], "Project manager"), "m": talk.title(stages[m["stage_id"]]), "text": m["text"], "photos": m["photos"], "at": m["at"]} for m in told[::-1] if m["mine"] and m["stage_id"] in stages][:10]}
+            "latest": [{"id": m["stage_id"], "who": names.get(m["person_id"]) or m["who"] or "Project manager", "m": talk.title(stages[m["stage_id"]]), "text": m["text"], "photos": m["photos"], "at": m["at"]} for m in told[::-1] if m["mine"] and m["stage_id"] in stages][:10]}

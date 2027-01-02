@@ -66,10 +66,10 @@ def new_sample():
 
 def story(s):
     """What happened, with the project manager's own words, so a wrong reading can be seen."""
-    did = db.rows("SELECT at,who,action,detail,id FROM history WHERE stage_id=? AND action NOT LIKE 'chose: ask' ORDER BY id DESC LIMIT 30", s["id"])
-    wrote = db.rows("SELECT m.at,p.name who,'wrote' action,m.text detail,m.photos,m.id FROM messages m JOIN people p ON p.id=m.person_id WHERE m.stage_id=? AND m.mine=1 ORDER BY m.id DESC LIMIT 30", s["id"])
+    did = db.rows("SELECT at,who,action,detail,id,seq FROM history WHERE stage_id=? AND action NOT LIKE 'chose: ask' ORDER BY id DESC LIMIT 30", s["id"])
+    wrote = db.rows("SELECT m.at,COALESCE(p.name,m.who,'Project manager') who,'wrote' action,m.text detail,m.photos,m.id,m.seq FROM messages m LEFT JOIN people p ON p.id=m.person_id WHERE m.stage_id=? AND m.mine=1 AND (m.text<>'' OR m.photos>0) ORDER BY m.id DESC LIMIT 30", s["id"])
     for m in wrote: m["detail"] = m["detail"] or f"{m['photos']} photo{'s' if m['photos'] != 1 else ''}"
-    lines, order = [], lambda x: (x["at"], 0 if x["action"] in ("added", "ask", "not delivered", "delivered") else 1 if x["action"] == "wrote" else 2)
+    lines, order = [], lambda x: (x["at"], 1, x["seq"]) if x["seq"] else (x["at"], 0, 0 if x["action"] in ("added", "ask", "not delivered", "delivered") else 1 if x["action"] == "wrote" else 2)
     for x in sorted(wrote[::-1] + did[::-1], key=order):
         sent = x["action"] == "wrote" and x["photos"] and x["detail"].endswith(("photo", "photos"))
         if sent and lines and lines[-1]["action"] == "sent" and lines[-1]["at"] == x["at"]: lines[-1]["n"] += x["photos"]       # an album is one line

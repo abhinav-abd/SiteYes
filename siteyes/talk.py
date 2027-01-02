@@ -12,10 +12,20 @@ def sample(ws): return bool(db.row("SELECT sample FROM workspaces WHERE id=?", w
 def tell(p, text, s=None, buttons=(), photos=(), file=None):
     """Save the message and send it. Returns False if the person could not be reached."""
     pretend = sample(p["ws"])
+    if not pretend: text = told(p, text)
     tg_id = send(p, text, buttons, photos, file) if send and p["chat_id"] and not pretend else None
-    db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,tg_id,at) VALUES(?,?,?,0,?,?,?,?)",
-           p["ws"], p["id"], s and s["id"], text, len(photos), tg_id, db.stamp())
+    db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,tg_id,at,who,seq) VALUES(?,?,?,0,?,?,?,?,?,?)",
+           p["ws"], p["id"], s and s["id"], text, len(photos), tg_id, db.stamp(), p["name"], db.seq())
     return bool(tg_id) or pretend
+
+def told(p, text):
+    """One phone can be two project managers, or two projects. Then each message says who it is for."""
+    others = p["chat_id"] and db.rows("SELECT * FROM people WHERE chat_id=? AND id<>?", p["chat_id"], p["id"])
+    if not others: return text
+    hi, work = text.startswith("Hi "), db.row("SELECT name FROM workspaces WHERE id=?", p["ws"])["name"]
+    who = p["role"] == "manager" and not hi and any(x["role"] == "manager" and x["name"].lower() != p["name"].lower() for x in others)
+    where = any(x["ws"] != p["ws"] for x in others) and work not in text
+    return (f"For {', '.join(x for x in (p['name'] if who else '', work if where else '') if x)}:\n" if who or where else "") + text
 
 def money(s):
     if not s["amount"]: return ""
@@ -77,12 +87,12 @@ def both(p):
     return bool(p["chat_id"] and db.row("SELECT 1 FROM people WHERE ws=? AND chat_id=? AND role='manager'", p["ws"], p["chat_id"]))
 
 def said(p, s, text, photos=0):
-    db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,at) VALUES(?,?,?,1,?,?,?)", p["ws"], p["id"], s["id"], text[:1000], photos, db.stamp())
+    db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,at,who,seq) VALUES(?,?,?,1,?,?,?,?,?)", p["ws"], p["id"], s["id"], text[:1000], photos, db.stamp(), p["name"], db.seq())
 
 def reply(p, s, text="", photos=(), file=None):
     """The project manager answers. Photos are (file id, saved name). Call settle() once a batch is in.
     He may write before he is asked: then the stage opens early."""
-    said(p, s, text, len(photos))
+    if text or photos or file: said(p, s, text or ("Certificate" if file else ""), len(photos))
     if s["status"] in ("planned", "draft", "blocked"): s = act(s["ws"], s["id"], "siteyes", "early")
     if s["status"] != "manager": return tell(p, "Thank you, but this stage has already moved on.", s)
     if text or file or not flow.photos(s): events.track(s["ws"], "manager_replied")        # an album counts once
@@ -112,6 +122,7 @@ def tap(p, s, what):
         if s["done_on"]: return settle(p, s["id"])
         return tell(p, f"{title(s)}:\n{rules.next_question(0, None, None)[0]}", s, press(s, rules.WHEN))
     if what in ("d0", "d1"):
+        if s["done_on"]: return tell(p, f"I already noted that {title(s)} finished on {db.nice(s['done_on'])}. If that is wrong, type the right date, like: finished 1 Jan.", s)
         said(p, s, "Today" if what == "d0" else "Yesterday")
         events.track(s["ws"], "manager_replied")
         db.run("UPDATE stages SET done_on=? WHERE id=?", db.day(0 if what == "d0" else -1), s["id"])

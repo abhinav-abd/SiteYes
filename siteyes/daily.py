@@ -21,8 +21,9 @@ def ask(p, found, intro=""):
     """One stage: the question itself. Several: one message with a Start button."""
     if len(found) == 1 or not p or not p["chat_id"]: return [s for s in found if talk.announce(s, intro)]
     n = len(found)
+    left = "\n".join(title(s) + (" (finished, proof missing)" if s["done_on"] else "") for s in found[:6]) + (f"\nand {n - 6} more" if n > 6 else "")
     hello = f"Reminder: {n} stages still need an answer" if intro else f"Hi {p['name']}. {n} stages need an answer"
-    if not talk.tell(p, f"{hello}:\n{names(found)}\n\nTap Start and I will ask about one at a time.", None, [("Start", f"go:{p['id']}")]): return [s for s in found if talk.announce(s, intro)]
+    if not talk.tell(p, f"{hello}:\n{left}\n\nTap Start and I will ask about one at a time.", None, [("Start", f"go:{p['id']}")]): return [s for s in found if talk.announce(s, intro)]
     for s in found: talk.reached(s, p)
     return found
 
