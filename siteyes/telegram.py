@@ -94,6 +94,9 @@ def stages(people, role, where):
 
 def start(chat, code):
     p = code and db.row("SELECT * FROM people WHERE (code=? AND role='manager') OR tgcode=?", code, code)
+    if not p and (known := me(chat)):
+        found = [x for q in known if q["role"] == "manager" for x in daily.waiting(q)]
+        return api("sendMessage", chat_id=chat, text="You are already connected." + (f" {len(found)} question{'s' if len(found) > 1 else ''} still wait{'' if len(found) > 1 else 's'} for you:\n{daily.names(found)}" if found else " Nothing is waiting for you now."))
     if not p: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
     column = "tgcode" if p["tgcode"] == code else "code"
     changed, _ = db.run(f"UPDATE people SET chat_id=?, {column}=NULL WHERE id=? AND {column}=?", chat, p["id"], code)
@@ -103,7 +106,6 @@ def start(chat, code):
     if p["role"] != "manager": return talk.tell(p, f"Hi {p['name']}. You will get {work} alerts here. When I ask you to call the project manager, reply with a voice note or a short text and I will log the call." + ("\nThis phone is also the project manager, so I will ask you about the stages here too." if talk.both(p) else ""))
     talk.tell(p, f"Hi {p['name']}. You are the contact for {work} on SiteYes. I will ask you here when a stage is due. You can also tell me about a delay at any time, like: 1 week delay.{' You can type or send a voice note in Hindi, Marathi or English.' if calls.can_hear() else ''}\nNot you? Tell your CRM team.")
     found = daily.waiting(p)
-    for s in found: db.run("UPDATE stages SET question=NULL WHERE id=? AND question LIKE 'Not delivered%'", s["id"])
     if found: daily.ask(p, found)
 
 def plan(people, m):
@@ -123,7 +125,7 @@ def plan(people, m):
             if c["chat_id"]: talk.tell(c, f"{p['name']} sent a new plan: {did}. Please check the dates and amounts in SiteYes.")
 
 def pick(chat, m, options, word):
-    first = chat not in held
+    first = chat not in held or not (m.get("photo") or m.get("document"))       # an album gets one question, but every message gets an answer
     held.setdefault(chat, []).append(m)
     both = []       # one call often covers every stage of one project manager
     if options[0][0]["role"] == "crm":
@@ -142,6 +144,21 @@ def on_message(m):
     if not people: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
     to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
     if (m.get("voice") or m.get("audio")) and (to_call or m.get("reply_to_message") or any(p["role"] == "manager" for p in people)): return repeat(people, m)       # it comes back as words when he taps Yes
+    done = finished_lately(people, text)
+    if not m.get("photo") and not m.get("document"):
+        for p in people:
+            if p["role"] == "manager" and (s := talk.disputed(p, text)): return talk.dispute(p, s, text) and None
+        others = stages(people, "manager", "status IN ('manager','planned','draft','blocked')")
+        named = done and talk.named([done], text) and not talk.named(others, text)        # "7th floor pura nahi hua" is about the 7th, whatever we talked about last
+        if done and (named or not any(s["status"] == "manager" for _, s in others)) and (named or not any(p["step"] in form.STEPS[:4] for p in people)):
+            (kind, when), low = rules.read(text), rules.clean(text)
+            if re.search(rules.WRONG, low) or kind in ("later", "blocked") and re.search(rules.NOT + "|" + rules.PART, low): return talk.take_back(*done, text) and None
+            if kind == "blocked" or kind == "later" and (when or re.search(rules.LATE, low)):        # it may be about other work, so ask before a finished stage is opened again
+                if ahead := [x for x in stages(people, "manager", "status IN ('planned','draft','blocked')") if talk.named([x], text) != []]: return pick(chat, m, [done, *ahead], "Which stage is this about?")
+                held[chat] = [m]
+                talk.tell(done[0], f"{flow.title(done[1])} is marked as finished. Is it not finished after all?", done[1], talk.press(done[1], (("Not finished", "pick"), ("It is finished", "drop"))))
+                return None
+    if (other := elsewhere(people, m, text)) is not None: return other or None
     if any(form.typed(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
     if re.search(r"\.(xlsx|csv|xls)$", (m.get("document") or {}).get("file_name") or "", re.I) and any(p["role"] == "manager" for p in people): return plan(people, m)
     quoted = m.get("reply_to_message", {}).get("message_id")
@@ -156,10 +173,14 @@ def on_message(m):
     if not any(p["role"] == "manager" for p in people): return api("sendMessage", chat_id=chat, text="Nothing is waiting for you. I will message you when there is news.")
     if not waiting:
         # a certificate that comes after the stage was marked ready
-        if (m.get("document") or m.get("photo")) and (owed := [x for x in stages(people, "manager", "status IN ('crm','raised') AND cert_file IS NULL") if flow.cert_rule(x[1]["ws"]) == "later"]):
+        if (m.get("document") or m.get("photo")) and (owed := [x for x in stages(people, "manager", "status IN ('crm','raised') AND cert_file IS NULL") if flow.cert_rule(x[1]["ws"]) != "none"]):
             if len(owed) == 1 or (owed := [x for x in owed if x[0]["step"] == "cert" and x[0]["stage_id"] == x[1]["id"]] or owed) and len(owed) == 1: return take(*owed[0], m, text)
             return pick(chat, m, owed, "Which stage is this certificate for?")
         ahead = stages(people, "manager", "status IN ('planned','draft','blocked')")
+        if m.get("photo") and (got := finished_lately(people, "")):
+            if thanked.get(chat, 0) < time.time() - 60: talk.tell(got[0], f"Thank you. I already have the photos for {flow.title(got[1])}.", got[1])
+            thanked[chat] = time.time()
+            return None
         news = m.get("photo") or m.get("document") or m.get("spoken") or rules.read(text)[0]
         if not ahead or not news: return api("sendMessage", chat_id=chat, text="Nothing is waiting for you. To report a delay early, type it here, like: 1 week delay.")
         same = chat not in held and talk.talking(ahead, text)       # still the same conversation, so do not ask
@@ -168,13 +189,45 @@ def on_message(m):
     if not chosen and len(waiting) > 1: return pick(chat, m, waiting, "Which stage is this about?")
     return take(*(chosen or waiting)[0], m, text)
 
+def finished_lately(people, text):
+    """(person, stage) he finished: the one he names, or the last one he wrote about in the past 3 days. He may take it back."""
+    over = stages(people, "manager", "status IN ('crm','raised')")
+    if text and len(found := talk.named(over, text) or []) == 1: return found[0]
+    for p in people:
+        last = p["role"] == "manager" and db.row("SELECT stage_id, at FROM messages WHERE person_id=? AND stage_id IS NOT NULL ORDER BY id DESC LIMIT 1", p["id"])
+        s = last and last["at"] >= talk.ago(3 * 24 * 60) and db.row("SELECT * FROM stages WHERE id=? AND status IN ('crm','raised')", last["stage_id"])
+        if s and (talk.named([(p, s)], text) is None or talk.named([(p, s)], text)): return p, s
+
+thanked = {}        # chat id -> when we last said the photos are in, so an album gets one answer
+
+def elsewhere(people, m, text):
+    """He names a stage that is not the one we are talking about. One wrong floor can raise a wrong demand, so never guess.
+    Returns None when this does not apply, and otherwise what on_message should return."""
+    if not text or m.get("reply_to_message") or not any(p["role"] == "manager" for p in people): return None
+    mine = stages(people, "manager", "status IN ('manager','planned','draft','blocked')")
+    found = talk.named(mine, text)
+    kind, when = rules.read(text)
+    if found is None or not (m.get("photo") or m.get("document") or kind and (found or when or kind == "finished")): return None        # "labour shifted to 3rd floor" is only a detail
+    waiting = [x for x in mine if x[1]["status"] == "manager"]
+    now = [x for x in mine if x[0]["stage_id"] == x[1]["id"] and (x[0]["step"] or x[1]["status"] == "manager")] or (waiting if len(waiting) == 1 else [])
+    if any(s["id"] == n["id"] for _, s in found for _, n in now): return None
+    if len(found) == 1 and not now:
+        db.run("UPDATE people SET stage_id=?, step=NULL WHERE id=?", found[0][1]["id"], found[0][0]["id"])
+        return take(db.row("SELECT * FROM people WHERE id=?", found[0][0]["id"]), found[0][1], m, text) or ()
+    options = found + [x for x in now if x not in found] or waiting
+    if not options: return None
+    for p, _ in now:
+        if p["step"] in ("confirm", "more"): talk.step(p, None)      # that conversation was finished
+    pick(m["chat"]["id"], m, options, "Which stage is this about?")
+    return ()
+
 def note(p, s, m, text):
     """Someone from the CRM team tells us about their call."""
     try:
         old = s["plan"]
         s, summary = calls.log(s, p["name"], text, bool(m.get("spoken")))
-        new = {"planned": f" New date {db.nice(s['plan'])}, was {db.nice(old)}." if s["plan"] != old else "", "blocked": " Marked as blocked."}.get(s["status"], " I will wait 1 more day for a reply.")
-        talk.tell(p, f"Logged the call about {flow.title(s)}:\n{summary}\n{new.strip()}", s, talk.press(s, (("Undo", "unlog"),)))
+        new = {"planned": f" New date {db.nice(s['plan'])}, was {db.nice(old)}." if s["plan"] != old else "", "blocked": " Marked as blocked.", "manager": "" if talk.unsent(s, talk.contact(s)) else f" I will wait for a reply until {db.nice(s['due'])}."}.get(s["status"], "")
+        talk.tell(p, f"Logged the call about {flow.title(s)}:\n{summary}\n{new.strip()}".rstrip(), s, talk.press(s, (("Undo", "unlog"),)))
     except flow.Refused as no: talk.tell(p, str(no), s)
 
 def take(p, s, m, text):
@@ -217,9 +270,17 @@ def on_button(cb):
     mine = [p for p in me(chat) if s and p["ws"] == s["ws"]]
     p = next((p for p in mine if p["role"] == "manager" and p["id"] in [x["id"] for x in flow.people(s["ws"], "manager", s["tower"])]), None)
     crm = next((p for p in mine if p["role"] == "crm"), None)
+    if what == "drop" and p:
+        held.pop(chat, None)
+        return talk.tell(p, f"Good. {flow.title(s)} stays finished.", s)
+    if what == "pick" and p and s["status"] in ("crm", "raised") and (kept := held.get(chat)) and not any(m.get("photo") or m.get("document") for m in kept):
+        held.pop(chat)
+        return talk.take_back(p, s, " / ".join(m.get("text") or "" for m in kept)) and None
     if what == "pick" and (p or crm):
         kept, done = held.pop(chat, []), []
-        if p: db.run("UPDATE people SET stage_id=? WHERE id=?", s["id"], p["id"])
+        if p:       # an open question about another stage is not answered by this
+            db.run("UPDATE people SET stage_id=?, step=CASE WHEN stage_id=? THEN step END WHERE id=?", s["id"], s["id"], p["id"])
+            p = db.row("SELECT * FROM people WHERE id=?", p["id"])
         for m in kept:
             words, now = (m.get("text") or m.get("caption") or "").strip(), db.row("SELECT * FROM stages WHERE id=?", s["id"])
             if p: done.append(take(p, now, m, words))

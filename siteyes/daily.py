@@ -23,6 +23,7 @@ def ask(p, found, intro=""):
     n = len(found)
     hello = f"Reminder: {n} stages still need an answer" if intro else f"Hi {p['name']}. {n} stages need an answer"
     if not talk.tell(p, f"{hello}:\n{names(found)}\n\nTap Start and I will ask about one at a time.", None, [("Start", f"go:{p['id']}")]): return [s for s in found if talk.announce(s, intro)]
+    for s in found: talk.reached(s, p)
     return found
 
 def begin(p):
@@ -65,5 +66,5 @@ def nobody(p, found):
     """One day without a reply. One alert for each project manager, however many stages."""
     name, phone = (p["name"], p["phone"]) if p else ("the project manager", None)
     call = f"Please call{' ' + phone if phone else ''}. After the call, reply to this message with a voice note or a short text."
-    if len(found) == 1: return talk.alert(found[0], f"No reply from {name} for 1 day about {title(found[0])}.{talk.money(found[0])}\n{call} I will log it and update the stage.")
-    talk.alert(found[0], f"No reply from {name} for 1 day about {len(found)} stages:\n{names(found)}\n\n{call} You can log one call for all of them.", about=None)
+    if len(found) == 1: return talk.alert(found[0], f"{talk.silent(p, name)} about {title(found[0])}.{talk.money(found[0])}\n{call} I will log it and update the stage.")
+    talk.alert(found[0], f"{talk.silent(p, name)} about {len(found)} stages:\n{names(found)}\n\n{call} You can log one call for all of them.", about=None)

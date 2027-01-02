@@ -75,7 +75,7 @@ def percent(v):
 def load(ws, name, data):
     for rows in sheets(name, data):
         if found := headings(rows): return add(ws, rows, *found)
-    raise Refused("No tower, stage and planned date columns were found in this file.")
+    raise Refused("This file needs three columns with headings: Tower, Stage and Planned finish. Please add them and try again.")
 
 def add(ws, rows, top, at):
     """Adds what it can and explains every row it could not add. A stage already in progress is never changed."""
@@ -108,6 +108,8 @@ def add(ws, rows, top, at):
             amount, price, share = crore(cell(r, "amount"), title("amount")), crore(cell(r, "price"), title("price")), percent(cell(r, "share"))
             one = re.search(r"flat|unit|avg|average", title("price"), re.I)         # the price of one flat, not of all of them
             if price and not amount and (why := "no share (%)" if not share else "no number of flats" if one and not flats else ""): skipped.append(f"{label}: added, but with no amount, because it has {why}")
+            if not price and not amount:      # something was written there, but it is not a number we can use
+                if bad := [title(k) for k in ("amount", "price") if text(cell(r, k)) and text(cell(r, k)) not in ("0", "-")]: skipped.append(f"{label}: added, but with no amount. Check {bad[0]}")
             price = price * (flats if one else 1)
             new.append((tower, stage, plan.isoformat(), amount, flats, 0 if amount else price, 0 if amount else share, units))
         seen.add(key)

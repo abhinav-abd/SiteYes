@@ -64,6 +64,20 @@ def new_sample():
     db.run("INSERT INTO history(ws,stage_id,at,who,action,detail) VALUES(?,?,?,'SiteYes','no reply','No reply from Dev for 1 day')", ws, s["id"], db.stamp())
     return db.row("SELECT * FROM workspaces WHERE id=?", ws)
 
+def story(s):
+    """What happened, with the project manager's own words, so a wrong reading can be seen."""
+    did = db.rows("SELECT at,who,action,detail,id FROM history WHERE stage_id=? AND action NOT LIKE 'chose: ask' ORDER BY id DESC LIMIT 30", s["id"])
+    wrote = db.rows("SELECT m.at,p.name who,'wrote' action,m.text detail,m.photos,m.id FROM messages m JOIN people p ON p.id=m.person_id WHERE m.stage_id=? AND m.mine=1 ORDER BY m.id DESC LIMIT 30", s["id"])
+    for m in wrote: m["detail"] = m["detail"] or f"{m['photos']} photo{'s' if m['photos'] != 1 else ''}"
+    lines, order = [], lambda x: (x["at"], 0 if x["action"] in ("added", "ask") else 1 if x["action"] == "wrote" else 2)
+    for x in sorted(wrote[::-1] + did[::-1], key=order):
+        sent = x["action"] == "wrote" and x["photos"] and x["detail"].endswith(("photo", "photos"))
+        if sent and lines and lines[-1]["action"] == "sent" and lines[-1]["at"] == x["at"]: lines[-1]["n"] += x["photos"]       # an album is one line
+        else: lines.append({**x, "action": "sent" if sent else x["action"], "n": x.get("photos") or 0})
+    for x in lines:
+        if x["action"] == "sent": x["detail"] = f"{x['n']} photo{'s' if x['n'] != 1 else ''}"
+    return [{k: x[k] for k in ("at", "who", "action", "detail")} for x in lines][-40:]
+
 def state(**more):
     events.seen(g.ws)
     w, items = g.ws, []
@@ -74,12 +88,12 @@ def state(**more):
         logged = db.rows("SELECT * FROM calls WHERE stage_id=? ORDER BY id DESC LIMIT 10", s["id"])
         items.append({"id": s["id"], "t": s["tower"], "n": n or 1, "nf": not n, "frame": stages.kind(s["name"]) in ("slab", "base", None), "whole": not n and stages.kind(s["name"]) not in ("slab", "base"), "units": s["units"], "shots": stages.labels(s["name"]), "m": flow.title(s), "amt": s["amount"], "price": s["price"], "share": s["share"], "flats": s["flats"], "plan": s["plan"], "askon": s["ask_on"], "lock": bool(s["locked"]),
                       "st": s["status"], "due": s["due"], "fin": s["finished"], "cert": s["cert_no"], "raised": s["raised_at"], "why": s["blocked"], "back": s["sent_back"],
-                      "q": s["question"], "hascert": bool(s["cert_file"]), "alert": bool(s["alerted"]) and s["status"] == "manager", "since": s["quiet_since"], "pm": p and p["name"], "pmid": p and p["id"], "phone": p and p["phone"],
-                      "done": s["done_on"], "needcert": not flow.cert_ok(s), "certpdf": (s["cert_file"] or "").endswith(".pdf"),
+                      "q": None if talk.unsent(s, p) else s["question"], "unsent": talk.unsent(s, p), "hascert": bool(s["cert_file"]), "alert": bool(s["alerted"]) and s["status"] == "manager", "since": s["quiet_since"], "pm": p and p["name"], "pmid": p and p["id"], "phone": p and p["phone"],
+                      "done": s["done_on"], "certpdf": (s["cert_file"] or "").endswith(".pdf"),
                       "moved": {"n": len(real), "old": real[-1]["old"], "new": real[-1]["new"], "kind": real[-1]["kind"], "words": real[-1]["words"], "restart": real[-1]["restart"], "dates": [real[0]["old"], *(m["new"] for m in real)]} if real else None, "kinds": (moves[-1]["kind"] or "") if moves else "",
-                      "undo": calls.can_undo(s, logged[0] if logged else None), "calls": [{k: c[k] for k in ("at", "who", "words", "summary", "voice")} for c in logged], "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
+                      "undo": calls.can_undo(s, logged[0] if logged else None), "needcert": not flow.cert_ok(s), "certdue": not s["cert_file"] and flow.cert_rule(w["id"]) != "none", "calls": [{k: c[k] for k in ("at", "who", "words", "summary", "voice")} for c in logged], "photos": SAMPLE_PICS[:len(pics)] if w["sample"] else [f"/photo/{x['id']}" for x in pics if x["name"]],
                       "certurl": f"/cert/{s['id']}" if s["cert_file"] and s["cert_file"] != "sample" else None,
-                      "log": db.rows("SELECT at,who,action,detail FROM history WHERE stage_id=? ORDER BY id DESC LIMIT 30", s["id"])[::-1]})
+                      "log": story(s)})
     chats = {}
     if w["sample"]:
         for p in db.rows("SELECT * FROM people WHERE ws=?", w["id"]):
@@ -188,6 +202,10 @@ def create_app():
     def act():
         if g.role != "crm": raise Refused("Only the CRM team can do that.")
         what = g.body.get("action")
+        if what == "resend":
+            s = flow.stage(g.ws["id"], sid())
+            if talk.unsent(s, talk.contact(s)): talk.announce(s)
+            return state()
         if what not in ("ask", "plan", "lock", "send_back", "raise", "unraise"): raise Refused("SiteYes cannot do that.")
         s = flow.act(g.ws["id"], sid(), "crm", what, who=g.name if not g.ws["sample"] else "CRM team", plan=g.body.get("plan"), locked=g.body.get("locked"), why=str(g.body.get("why") or ""))
         if what == "send_back": mail.queue(s, "CORRECTED", note=f"No longer ready. Proof sent back: {s['sent_back']}")
@@ -210,7 +228,7 @@ def create_app():
     @app.post("/api/call/undo")
     def call_undo():
         if g.role not in ("crm", "sales"): raise Refused("Only the CRM team and Sales can do that.")
-        calls.undo(flow.stage(g.ws["id"], sid()), me())
+        calls.undo(flow.stage(g.ws["id"], sid()), me(), None if g.role == "crm" else me())
         return state()
 
     @app.post("/api/feedback")

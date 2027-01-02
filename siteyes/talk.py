@@ -29,10 +29,27 @@ def contact(s):
 
 def press(s, buttons): return [(t, f"{d}:{s['id']}") for t, d in buttons]
 
+def unsent(s, p):
+    """Why the question is not with the project manager, as things are now: nobody for this tower ("none"), not on Telegram ("join"),
+    Telegram failed ("retry"), or someone else was asked and he took over ("new"). None when he has it."""
+    if s["status"] != "manager" or sample(s["ws"]): return None
+    if not p: return "none"
+    if not p["chat_id"]: return "join"
+    if (s["question"] or "").startswith("Not delivered"): return "retry"
+    return "new" if s["sent_to"] and s["sent_to"] != str(p["id"]) else None
+
+def reached(s, p):
+    """He has the question. If he did not have it before, his day to answer starts now."""
+    if unsent(s, p):
+        db.run("UPDATE stages SET question=NULL, alerted=NULL, quiet_since=?, due=? WHERE id=? AND status='manager'", db.stamp(), db.day(flow.DAYS["manager"]), s["id"])
+        flow.log(s["ws"], s["id"], "SiteYes", "delivered", p["name"])
+    db.run("UPDATE stages SET sent_to=? WHERE id=?", str(p["id"]), s["id"])
+
 def announce(s, intro="", later=False):
     """Ask the project manager. Records it when he cannot be reached."""
     p = contact(s)
-    if p and p["step"] in form.STEPS: step(p, None)       # a new question replaces the open one
+    if p and p["step"] in (*form.STEPS, "fin"): step(p, None)       # a new question replaces the open one
+    if p and p["chat_id"] and unsent(s, p): s = {**s, "due": db.day(flow.DAYS["manager"])}
     when = f"Please reply by {db.nice(s['due'])}." if s["due"] and s["due"] >= db.today().isoformat() else "Please reply today."
     start = (intro + "\n" if intro else "") + (f"Sent back by the CRM team: {s['sent_back']}\n" if s["sent_back"] else "")
     if s["done_on"]:        # he already said it is finished, so ask only for what is left
@@ -41,7 +58,9 @@ def announce(s, intro="", later=False):
     else: text, buttons = f"{start}Is {title(s)} finished?\n{when}", (("Finished", "fin"), ("Not yet", "when"), ("Blocked", "why"))
     if later: buttons = (*buttons, ("Later", "later"))
     if p and (p["chat_id"] or sample(s["ws"])):
-        if tell(p, text, s, press(s, buttons)): return True
+        if tell(p, text, s, press(s, buttons)):
+            reached(s, p)
+            return True
         why = f"{p['name']} could not be reached on Telegram"
     else: why = f"{p['name']} has not joined Telegram yet" if p else "no project manager is added"
     db.run("UPDATE stages SET question=? WHERE id=?", f"Not delivered: {why}.", s["id"])
@@ -69,7 +88,7 @@ def reply(p, s, text="", photos=(), file=None):
     if text or file or not flow.photos(s): events.track(s["ws"], "manager_replied")        # an album counts once
     for fid, name in list(photos)[:max(0, 10 - len(flow.photos(s)))]:
         db.run("INSERT INTO photos(stage_id,round,file_id,name) VALUES(?,?,?,?)", s["id"], s["round"], fid, name)
-    new = {"quiet_since": db.stamp(), "alerted": None}
+    new = {"quiet_since": db.stamp(), "alerted": None, "question": None, "sent_to": str(p["id"])}        # an older "please check" was about what he wrote before
     if text: new["note"] = f"{s['note'] + ' / ' if s['note'] else ''}{text}"[-600:]
     if file:
         flow.drop_file(s["cert_file"])
@@ -88,7 +107,7 @@ def tap(p, s, what):
     db.run("UPDATE stages SET quiet_since=?, alerted=NULL WHERE id=?", db.stamp(), s["id"])
     if what == "fin":
         said(p, s, "Finished")
-        step(p, None, s["id"])
+        step(p, "fin", s["id"])
         if flats.open_(s): return flats.ask(p, s)
         if s["done_on"]: return settle(p, s["id"])
         return tell(p, f"{title(s)}:\n{rules.next_question(0, None, None)[0]}", s, press(s, rules.WHEN))
@@ -99,6 +118,7 @@ def tap(p, s, what):
         step(p, None, s["id"])
         return settle(p, s["id"])
     if what == "when":
+        db.run("UPDATE stages SET done_on=NULL WHERE id=?", s["id"])
         said(p, s, "Not yet")
         return form.ask(p, s, title(s) + ":")
     if what == "why":
@@ -133,6 +153,21 @@ def talking(options, text):
         names = lambda x: {title(x).split(", ")[0].lower(), x["name"].lower().replace(" slab", "")}
         return None if any(n in low for _, o in options for n in names(o) - names(s)) else (p, s)
 
+_FLOOR = r"\b(\d{1,3}) ?(?:st|nd|rd|th)? ?(?:floor|flr|manzil|mazla|majla|mala)\b|\b(\d{1,3})(?:st|nd|rd|th) slab\b"
+
+def named(options, text):
+    """The stages his words name, by floor, tower or work. None when he names nothing, and an empty list when it is not one of these."""
+    low = rules.clean(text)
+    floors = {int(a or b) for a, b in re.findall(_FLOOR, low)}
+    strange = re.search(r"\b(?:tower|block|wing) ([a-z]|\d{1,2})\b", low)
+    if strange and strange[1] not in {re.sub(r"^(tower|block|wing) ?", "", s["tower"].lower()) for _, s in options}: return []
+    said_tower = {t for t in {s["tower"].lower() for _, s in options} if re.search(rf"\b(tower|block|wing) ?{re.escape(re.sub(r'^(tower|block|wing) ?', '', t))}\b", low)}
+    work = lambda s: re.sub(r"^(\d+\w\w|ground) floor ", "", s["name"].lower())
+    works = {work(s) for _, s in options if len(work(s)) > 4 and work(s) in low} - {"slab"}
+    if not floors and not said_tower and not works: return None
+    floor = lambda s: (m := re.search(r"(\d+)\w\w floor", s["name"].lower())) and int(m[1])
+    return [(p, s) for p, s in options if (not floors or floor(s) in floors) and (not said_tower or s["tower"].lower() in said_tower) and (not works or work(s) in works)]
+
 def settle(p, sid, latest=""):
     """After his photos, files and words are in, choose one next action and do it."""
     s = db.row("SELECT * FROM stages WHERE id=?", sid)
@@ -162,11 +197,14 @@ def carry_out(p, s, choice):
         if s["done_on"] and len(flow.photos(s)) >= flow.PHOTOS_NEEDED and not flow.cert_ok(s): step(p, "cert", sid)       # the next picture is the certificate
         elif p["step"] == "cert": step(p, None)
         if choice.get("form"):      # it is late, but he did not say until when
+            db.run("UPDATE stages SET done_on=NULL WHERE id=?", sid); s = flow.stage(ws, sid)
             d, why = form.sofar(s), flow.cause(choice["words"])
             form.put(s, kind=form.kinds(d.get("kind"), why), words=form.words(d.get("words"), choice["words"] if why else ""), restart=rules.restart(choice["words"]) or d.get("restart"))
             return form.ask(p, s)
-        # he may have several stages, so name the one we ask about
-        tell(p, choice["question"].replace("Is it finished?", f"Is {title(s)} finished?", 1), s, press(s, (*(choice.get("buttons") or ()), *((("Later", "later"),) if daily.more(p) else ()))))
+        # he may have several stages, so name the one we ask about, and say back the date we took
+        words = choice["question"].replace("Is it finished?", f"Is {title(s)} finished?", 1)
+        if title(s) not in words: words = f"{title(s)}{', finished ' + db.nice(s['done_on']) + '.' if s['done_on'] and choice.get('date') else ':'}\n{words}"
+        tell(p, words, s, press(s, (*(choice.get("buttons") or ()), *((("Later", "later"),) if daily.more(p) else ()))))
     elif kind == "move_date":
         old, before, d, latest = s["plan"], same_delay(s), form.sofar(s), choice.get("words") or ""
         words = choice.get("why") or latest
@@ -186,7 +224,7 @@ def carry_out(p, s, choice):
         step(p, None)
         alert(s, f"{title(s)} is ready for demand.{money(s)} The photos{' and certificate' if s['cert_file'] else ''} are in SiteYes.")
         mail.queue(s, "READY")
-        tell(p, f"Thank you. Finished {db.nice(s['finished'])}. The CRM team can raise the demand. If that date is wrong, tell them." + ("\nPlease send the architect's certificate here when you have it." if (later := not s["cert_file"] and flow.cert_rule(ws) == "later") else ""), s)
+        tell(p, f"Thank you. {title(s)} finished {db.nice(s['finished'])}. The CRM team can raise the demand. If that date is wrong, tell them." + ("\nPlease send the architect's certificate here when you have it." if (later := not s["cert_file"] and flow.cert_rule(ws) == "later") else ""), s)
         if later: step(p, "cert", sid)
     elif kind == "blocked":
         s = act(ws, sid, "siteyes", "block", why=choice["why"], kind=choice.get("kind"))
@@ -241,12 +279,52 @@ def due(s, day, todo):
         nobody(s, p)
         todo["call"].append(s)
 
+def silent(p, name):
+    return f"No reply from {name} for 1 day" if p and p["chat_id"] else f"{p['name']} has not joined Telegram yet, so there is no reply" if p else "No project manager is added, so there is no reply"
+
+def take_back(p, s, text):
+    """He said it was finished, and now says it is not. The demand must wait, and the CRM team has to know."""
+    said(p, s, text)
+    if s["status"] == "raised":
+        db.run("UPDATE stages SET question=? WHERE id=?", f"{p['name']} now says this is not right: “{text[:200]}”", s["id"])
+        flow.log(s["ws"], s["id"], p["name"], "taken back", text)
+        alert(s, f"{title(s)}: the demand is raised, but {p['name']} now says: “{text[:300]}”. Please call and check.")
+        return tell(p, f"I told the CRM team what you wrote about {title(s)}. The demand is already raised, so they will call you.", s)
+    s = act(s["ws"], s["id"], "siteyes", "take_back", who=p["name"], why=text)
+    alert(s, f"{title(s)} is not finished after all. Please do not raise the demand. {p['name']} wrote: “{text[:300]}”")
+    mail.queue(s, "CORRECTED", note=f"Not finished after all. {text[:200]}")
+    db.run("UPDATE stages SET sent_to=?, question=? WHERE id=?", str(p["id"]), f"{p['name']} says it is not finished after all: “{text[:200]}”", s["id"])
+    return settle(p, s["id"], text if rules.read(text)[0] in ("later", "blocked") else "not finished")
+
+def disputed(p, text):
+    """The stage of a call note he says is wrong: the note is the last thing we told him, and nothing has happened since."""
+    if not re.search(rules.WRONG, rules.clean(text)): return None
+    last = db.row("SELECT * FROM messages WHERE person_id=? AND mine=0 ORDER BY id DESC LIMIT 1", p["id"])
+    return db.row("SELECT * FROM stages WHERE id=?", last["stage_id"]) if last and last["stage_id"] and " noted this from your call" in last["text"] else None
+
+def dispute(p, s, text):
+    """He did not say what the call note says. His word counts, so the note is taken back where it still can be."""
+    from . import calls       # calls uses this module
+    said(p, s, text)
+    c = calls.last(s["id"])
+    flow.log(s["ws"], s["id"], p["name"], "disputed", text)
+    back = bool(c and calls.can_undo(s, c))
+    if back: s = calls.undo(s, p["name"], quiet=True)
+    db.run("UPDATE stages SET question=? WHERE id=?", f"{p['name']} says the call note is wrong: “{text[:200]}”", s["id"])
+    alert(s, f"{title(s)}: {p['name']} says the call note is wrong. He wrote: “{text[:300]}”" + (f"\nThe note is taken back. The date is {db.nice(s['plan'])} again." if back else "\nPlease call and check."))
+    kind, when = rules.read(text)
+    if kind and back and s["status"] in ("planned", "draft", "blocked", "manager") and (when or kind == "finished"):
+        reply(p, s, ""); return settle(p, s["id"], text)
+    if back and s["status"] == "manager": return tell(p, f"I took that note back and told the CRM team. Is {title(s)} finished?", s, press(s, (("Finished", "fin"), ("Not yet", "when"), ("Blocked", "why"))))
+    return tell(p, f"I told the CRM team{' and took that note back' if back else ''}. What is right for {title(s)}? Type it here, like: finished, or 10 Jan.", s)
+
 def nobody(s, p):
     """One day without a reply: the CRM team should call."""
     db.run("UPDATE stages SET alerted=? WHERE id=?", db.stamp(), s["id"])
     name = p["name"] if p else "the project manager"
-    flow.log(s["ws"], s["id"], "SiteYes", "no reply", f"No reply from {name} for 1 day")
+    said = silent(p, name)
+    flow.log(s["ws"], s["id"], "SiteYes", "no reply", said)
     events.track(s["ws"], "no_reply")
-    mail.queue(s, "NO REPLY", note=f"No reply from {name} for 1 day. Please call{' ' + p['phone'] if p and p['phone'] else ''}")
+    mail.queue(s, "NO REPLY", note=f"{said}. Please call{' ' + p['phone'] if p and p['phone'] else ''}")
 
 from . import agent, daily, flats, form   # last, because they use this module

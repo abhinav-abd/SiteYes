@@ -44,7 +44,7 @@ def test_dates_are_day_first(value, want): assert excel.day(value) == (datetime.
 @pytest.mark.parametrize("value,head,want", [("₹1,90,00,000", "Amount", 1.9), (210, "Amount (lakh)", 2.1), ("Rs. 85 lakh", "", .85), ("2.4 Cr", "", 2.4), (1.9, "Value", 1.9), ("tbc", "", 0), (None, "", 0), ("50L", "Amount in crore", .5)])
 def test_amounts(value, head, want): assert excel.crore(value, head) == want
 
-@pytest.mark.parametrize("name,data,words", [("a.xlsx", b"nope", "could not be read"), ("a.xls", b"x", "Save the file as"), ("a.csv", b"a,b\n1,2", "No tower"), ("a.pdf", b"x", "Save the file as")])
+@pytest.mark.parametrize("name,data,words", [("a.xlsx", b"nope", "could not be read"), ("a.xls", b"x", "Save the file as"), ("a.csv", b"a,b\n1,2", "three columns"), ("a.pdf", b"x", "Save the file as")])
 def test_bad_files_say_why(ws, name, data, words):
     with pytest.raises(Refused, match=words): excel.load(ws, name, data)
 

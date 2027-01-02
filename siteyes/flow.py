@@ -11,7 +11,7 @@ QUIET_HOURS = 24                                            # no reply for this 
 ASK_BEFORE = 3                                              # days before the planned date
 WAITING = tuple(DAYS)
 
-CAUSES = {"material": r"material|steel|cement|sand|concrete|rmc|brick|saman|maal|सीमेंट|स्टील|मटेरियल|मटीरियल|रेत|कंक्रीट|सामान|माल", "labour": r"labou?r|worker|manpower|kamgar|mazdoor|contractor|लेबर|मजदूर|मज़दूर|कामगार|ठेकेदार",
+CAUSES = {"material": r"material|steel|cement|sand|concrete|rmc|brick(?!work)|saman|maal|सीमेंट|स्टील|मटेरियल|मटीरियल|रेत|कंक्रीट|सामान|माल", "labour": r"labou?r|worker|manpower|kamgar|mazdoor|contractor|लेबर|मजदूर|मज़दूर|कामगार|ठेकेदार",
           "drawings": r"drawing|design|consultant|structural|modification|revis|ड्रॉइंग|ड्राइंग|डिज़ाइन|डिजाइन"}      # why a stage is late, for the monthly count
 
 def cause(text):
@@ -21,6 +21,8 @@ def cause(text):
 def causes(kind):
     """"material,labour" as "Material, Labour"."""
     return ", ".join(k.title() for k in (kind or "").split(",") if k)
+
+PICTURES = re.compile(r"\b(photos?|pics?|pictures?|images?|blur\w*|clear|dhund\w*)\b|फोटो", re.I)
 
 class Refused(Exception):
     """The action is not allowed. The message is safe to show."""
@@ -36,6 +38,7 @@ RULES = {
     "delay":     (("siteyes",), ("planned", "draft", "manager", "blocked")),
     "block":     (("siteyes",), ("planned", "draft", "manager", "blocked")),
     "send_back": (("crm",), ("crm",)),
+    "take_back": (("siteyes",), ("crm",)),
     "raise":     (("crm",), ("crm",)),
     "unraise":   (("crm",), ("raised",)),
 }
@@ -203,8 +206,12 @@ def act(ws, sid, role, action, who=None, **data):
             raise Refused("Give a reason.")
         new = {"status": "manager", "due": db.day(DAYS["manager"]), "quiet_since": db.stamp(), "done_on": None, "ask_key": None, "draft": None, "picked": None, "sent_back": why, "finished": None, "cert_no": None,
                "cert_file": None, "note": None, "round": s["round"] + 1}
+        if PICTURES.search(why): new.update(done_on=s["finished"], cert_file=s["cert_file"], cert_no=s["cert_no"])       # only the photos are wrong, so keep the rest
         detail = why
+    elif action == "take_back":       # the project manager says it is not finished after all. The proof stays until he is clear
+        new = {"status": "manager", "due": db.day(DAYS["manager"]), "quiet_since": db.stamp(), "done_on": None, "finished": None, "ask_key": None, "draft": None, "note": None, "picked": None}
     elif action == "raise":
+        if not cert_ok(s) and not db.row("SELECT sample FROM workspaces WHERE id=?", ws)["sample"]: raise Refused("The architect's certificate has not come yet, and this project waits for it. You can change that in Account.")
         new = {"status": "raised", "due": None, "raised_at": db.stamp()}
     elif action == "unraise":
         new = {"status": "crm", "due": db.day(DAYS["crm"]), "raised_at": None}
@@ -215,7 +222,7 @@ def act(ws, sid, role, action, who=None, **data):
                         *new.values(), sid, ws, s["status"], s["round"])
     if not changed:
         raise Refused("This stage has already moved on.")
-    if action == "send_back": drop_file(s["cert_file"])        # after a delay the file waits for sweep(), so a call can be undone
+    if action == "send_back" and not new["cert_file"]: drop_file(s["cert_file"])        # after a delay the file waits for sweep(), so a call can be undone
     if action in ("delay", "block"):
         words = (data.get("words") or data.get("why") or "").strip()[:1000]
         db.run("INSERT INTO delays(ws,stage_id,at,old,new,kind,words,restart) VALUES(?,?,?,?,?,?,?,?)", ws, sid, db.stamp(), s["plan"], new.get("plan"), data.get("kind") or cause(words), words, data.get("restart"))

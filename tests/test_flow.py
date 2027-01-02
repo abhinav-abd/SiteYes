@@ -44,8 +44,8 @@ def test_photos_certificate_and_dates_are_checked(ws, sid):
 def test_send_back_needs_new_proof_and_drops_the_old_file(ws, sid):
     act(ws, sid, "crm", "ask"); four(sid); act(ws, sid, "siteyes", "finish", finished=db.day(0))
     (db.folder() / "photos" / "c.pdf").write_bytes(b"x")
-    s = act(ws, sid, "crm", "send_back", why="Photos not clear")
-    assert (s["status"], s["sent_back"], s["finished"], s["cert_file"]) == ("manager", "Photos not clear", None, None)
+    s = act(ws, sid, "crm", "send_back", why="Wrong floor")
+    assert (s["status"], s["sent_back"], s["finished"], s["cert_file"]) == ("manager", "Wrong floor", None, None)
     assert not (db.folder() / "photos" / "c.pdf").exists()
     with pytest.raises(Refused, match="4 photos"): act(ws, sid, "siteyes", "finish", finished=db.day(0))
 

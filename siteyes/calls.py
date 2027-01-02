@@ -88,9 +88,10 @@ def can_undo(s, c):
     """Only while nothing else has happened on the stage since the call."""
     return bool(c and c["undo"]) and json.loads(c["undo"])["now"] == picture(s)
 
-def undo(s, who):
+def undo(s, who, only=None, quiet=False):
     c = last(s["id"])
     if not can_undo(s, c): raise Refused("This stage has changed since that call, so it cannot be undone.")
+    if only and c["who"] != only: raise Refused("Only the CRM team can undo someone else's note.")
     old = json.loads(c["undo"])
     db.run(f"UPDATE stages SET {','.join(k + '=?' for k in KEPT)} WHERE id=?", *old["was"].values(), s["id"])
     db.run("DELETE FROM delays WHERE stage_id=? AND id>?", s["id"], old["delay"])
@@ -99,7 +100,7 @@ def undo(s, who):
     was = s["plan"]
     s, p = flow.stage(s["ws"], s["id"]), talk.contact(s)
     mail.withdraw(s, old.get("mail"), was)
-    if p: talk.tell(p, f"{who} took back the note about {title(s)}. The planned date is {db.nice(s['plan'])}.", s)
+    if p and not quiet: talk.tell(p, f"{who} took back the note about {title(s)}. The planned date is {db.nice(s['plan'])}.", s)
     return s
 
 def log(s, who, words, voice=False, quiet=False):

@@ -5,7 +5,7 @@ from urllib.parse import quote
 from flask import abort, g, redirect, request, session, send_file
 from markupsafe import Markup, escape
 from werkzeug.security import check_password_hash, generate_password_hash
-from . import backup, checks, db, events, flow, hear, llm, mail
+from . import backup, checks, db, events, flow, hear, llm, mail, rules, talk
 
 ROLES = {"manager": "Project manager", "crm": "CRM team", "sales": "Sales"}
 WEB_ROLES = ("crm", "sales")
@@ -18,13 +18,13 @@ form{display:grid;gap:14px;margin:18px 0}label{display:grid;gap:5px;font-weight:
 button{font:750 17px Archivo,sans-serif;min-height:58px;padding:0 20px;border:0;border-radius:4px;background:var(--deep);color:#fff;cursor:pointer}.quiet{background:#dddcd6;color:var(--ink);min-height:44px;font-size:17px}
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px}.err{color:#a52d0b;font-weight:650}ul{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}li{border-bottom:1px solid var(--line);padding:14px 0;display:grid;gap:6px}
 [hidden]{display:none!important}.tb{display:grid;gap:5px}.tel{display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px}.tel input{font-weight:650}li .tb{flex:1 1 100%}
-li b{font-weight:700}li span{color:#55625b}.wa{display:inline-flex;align-items:center;min-height:44px;font-weight:650}.todo{background:#fff;border:1px solid var(--line);border-radius:4px;padding:14px 18px;margin:0 0 18px}.todo ol{margin:6px 0 0;padding-left:20px}.todo li{display:list-item;border:0;padding:4px 0}
+li b{font-weight:700;overflow-wrap:anywhere}li button{overflow-wrap:anywhere;height:auto}h1,h1 small{overflow-wrap:anywhere}.num{white-space:nowrap}li span{color:#55625b}.wa{display:inline-flex;align-items:center;min-height:44px;font-weight:650}.todo{background:#fff;border:1px solid var(--line);border-radius:4px;padding:14px 18px;margin:0 0 18px}.todo ol{margin:6px 0 0;padding-left:20px}.todo li{display:list-item;border:0;padding:4px 0}
 li form{display:flex;flex-wrap:wrap;gap:8px;margin:0}code{background:#fff;border:1px solid var(--line);border-radius:4px;padding:9px 11px;font-size:15px;overflow-wrap:anywhere;user-select:all}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 0;border-bottom:1px solid var(--line);font-weight:400}td{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .hd{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:22px}.hd .logo{margin:0;flex:none}nav{display:flex;gap:16px;font-size:17px;font-weight:650}nav a{min-height:44px;display:flex;align-items:center}nav [aria-current]{text-decoration-thickness:3px}
 .sec{border-bottom:1px solid var(--line)}.sec:first-of-type{border-top:2px solid var(--ink)}summary{cursor:pointer;list-style:none;display:grid;grid-template-columns:minmax(0,1fr) 20px;align-items:center;gap:0 10px;min-height:58px;padding:8px 0}h1 small{display:block;margin-top:3px;font-size:17px;font-weight:500;font-stretch:100%;letter-spacing:0;color:#55625b}summary::-webkit-details-marker{display:none}summary b{font-weight:700}summary span{grid-row:2;color:#55625b;font-size:15px;overflow-wrap:anywhere}summary span:empty{display:none}summary::after{content:"+";grid-column:2;grid-row:1;font-size:24px;line-height:1;text-align:center}[open]>summary::after{content:"−"}.sec>*:last-child{margin-bottom:16px}.sec form{margin:4px 0 16px}
 li details summary{min-height:44px;padding:0;display:inline-flex;font-weight:650;text-decoration:underline;text-underline-offset:4px}li details summary::after{content:none!important}li details code{display:block;margin:6px 0 10px}li .go{display:flex;flex-wrap:wrap;gap:0 20px;align-items:start}li .go details[open]{flex:1 1 100%}.who{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 14px}.who form{margin:0;flex:none}.who p{margin:0;overflow-wrap:anywhere}
-@media(max-width:600px){main{width:calc(100% - 16px);margin:8px auto;padding:12px 18px 18px;min-height:calc(100svh - 16px)}.logo{font-size:20px}.hd{margin-bottom:12px}nav{gap:11px;font-size:15px}h1{margin-bottom:10px}p{margin-bottom:10px}form{gap:8px;margin:8px 0}input,select{min-height:44px}button{min-height:50px}label{gap:2px;line-height:1.35}li{padding:10px 0;gap:2px}.todo{padding:10px 14px;margin-bottom:12px}.todo ol{margin-top:2px}.todo li{padding:2px 0}}"""
+@media(max-width:345px){.hd{gap:8px}.hd .logo{font-size:15px!important}nav{gap:8px!important}main{padding-inline:12px!important}}@media(max-width:600px){main{width:calc(100% - 16px);margin:8px auto;padding:12px 18px 18px;min-height:calc(100svh - 16px)}.logo{font-size:20px}.hd{margin-bottom:12px}nav{gap:11px;font-size:15px}h1{margin-bottom:10px}p{margin-bottom:10px}form{gap:8px;margin:8px 0}input,select{min-height:44px}button{min-height:50px}label{gap:2px;line-height:1.35}li{padding:10px 0;gap:2px}.todo{padding:10px 14px;margin-bottom:12px}.todo ol{margin-top:2px}.todo li{padding:2px 0}}"""
 
 TEL = Markup('inputmode="tel" autocomplete="off" maxlength="17"')
 
@@ -83,6 +83,8 @@ def todo(ws, me):
     """What still stops SiteYes from working on a real project. Each is (words, link)."""
     pms = db.rows("SELECT * FROM people WHERE ws=? AND role='manager'", ws)
     out = [] if pms else [("Add your project manager", "/people#add")]
+    bare = sorted({s["tower"] for s in db.rows("SELECT * FROM stages WHERE ws=? AND status<>'raised'", ws) if not talk.contact(s)}) if pms else []
+    if bare: out.append((f"Add {flow.title({'tower': bare[0], 'name': ''})[:-2]}’s project manager", "/people#add"))
     out += [(f"Send {p['name']} the Telegram link", "/people") for p in pms if not p["chat_id"]]
     out += [(f"Add {p['name']}’s phone number, for when there is no reply", "/people") for p in pms if not p["phone"]]
     out += [(f"Check {p['name']}’s phone number", "/people") for p in pms if p["phone"] and not checks.phone_ok(p["phone"])]
@@ -230,20 +232,23 @@ def add_pages(app, enter, too_many):
             elif p and what == "link" and p["id"] != g.person["id"]:       # the old device or password stops working
                 db.run("UPDATE people SET code=?, tgcode=NULL, chat_id=NULL, pw=NULL, step=NULL WHERE id=?", secrets.token_urlsafe(12), p["id"])
             elif p and what == "remove" and p["id"] != g.person["id"]:
+                if p["role"] == "manager" and p["chat_id"]: talk.tell(p, f"You are no longer the contact for {g.ws['name']}, so you can ignore any open question about it.")
                 db.run("DELETE FROM messages WHERE person_id=?", p["id"])
                 db.run("DELETE FROM people WHERE id=?", p["id"])
             if not wrong: return redirect("/people")
         rows = Markup("")
         for p in db.rows("SELECT * FROM people WHERE ws=? ORDER BY CASE role WHEN 'manager' THEN 1 ELSE 2 END, id", ws):
-            role = ROLES.get(p["role"], "No longer used") + (f", Tower {p['tower']}" if p["tower"] else "") + (f", {p['phone']}" if p["phone"] else "")
+            role = ROLES.get(p["role"], "No longer used") + (f", Tower {p['tower']}" if p["tower"] else "") + (Markup(', <span class="num">{}</span>').format(p["phone"]) if p["phone"] else "")
             if p["code"] and not invite(p): how = Markup("<span>The Telegram link is not ready yet. Open this page again in a minute.</span>")
             elif p["code"]: how = Markup('<a class="wa" href="https://wa.me/?text={}" target="_blank" rel="noopener">Send the link on WhatsApp</a>').format(quote(f"Hi {p['name']}, please open this link to {'get SiteYes messages in Telegram' if p['role'] == 'manager' else 'join SiteYes'} for {g.ws['name']}: {invite(p)}"))
             else: how = Markup("<span>{}</span>").format("Joined on Telegram" if p["chat_id"] else p["email"] or "")
             if p["role"] == "manager" and not checks.phone_ok(p["phone"]):
                 how += Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}">{b}<button class="quiet" name="what" value="phone">Save phone</button></form>{e}').format(
                     t=token(), i=p["id"], b=tel(f"ph{p['id']}", "This phone number looks wrong. Type it again" if p["phone"] else "Phone", f("code") if fix == p["id"] else "", f("phone") if fix == p["id"] else "", need=True), e=error(wrong) if fix == p["id"] else "")
-            tools = "" if p["id"] == g.person["id"] else Markup('<details><summary>More</summary>{c}<form method="post">{t}<input type="hidden" name="id" value="{i}">{l}<button class="quiet" name="what" value="remove">Remove {n}</button></form></details>').format(
-                t=token(), i=p["id"], n=p["name"], c=Markup("<span>Or copy this link. It works once, so send it to {} only.</span><code>{}</code>").format(p["name"], invite(p)) if p["code"] and invite(p) else "", l="" if p["code"] else Markup('<button class="quiet" name="what" value="link">New link</button>'))
+            waits = sum((talk.contact(s) or {}).get("id") == p["id"] for s in db.rows("SELECT * FROM stages WHERE ws=? AND status='manager'", ws)) if p["role"] == "manager" else 0
+            number = Markup('<form method="post">{t}<input type="hidden" name="id" value="{i}">{b}<button class="quiet" name="what" value="phone">Save phone</button></form>').format(t=token(), i=p["id"], b=tel(f"ph{p['id']}", "Change the phone number", "", "", need=True)) if p["role"] == "manager" and checks.phone_ok(p["phone"]) else ""
+            tools = "" if p["id"] == g.person["id"] else Markup('<details><summary>More</summary>{c}{u}<form method="post">{t}<input type="hidden" name="id" value="{i}">{l}</form><details><summary>Remove {n}</summary><form method="post">{t}<input type="hidden" name="id" value="{i}"><p>{w}This cannot be undone.</p><button class="quiet" name="what" value="remove">Yes, remove {n}</button></form></details></details>').format(
+                t=token(), i=p["id"], n=p["name"], u=number, w=f"{waits} question{'s' if waits > 1 else ''} still wait{'' if waits > 1 else 's'} for {p['name']}. " if waits else "", c=Markup("<span>Or copy this link. It works once, so send it to {} only.</span><code>{}</code>").format(p["name"], invite(p)) if p["code"] and invite(p) else "", l="" if p["code"] else Markup('<button class="quiet" name="what" value="link">New link</button>'))
             rows += Markup("<li><b>{}</b><span>{}</span><div class=\"go\">{}{}</div></li>").format(p["name"], role, how, tools)
         still = todo(ws, g.person)
         here = [(t, u) for t, u in still if still[0][1] != "/people#add" and not t.startswith("Send ")]       # the page itself already shows the first steps
@@ -270,7 +275,10 @@ def add_pages(app, enter, too_many):
                 if g.role != "crm": abort(403)
                 if f("cert") in CERT:
                     db.run("UPDATE workspaces SET cert=? WHERE id=?", f("cert"), g.ws["id"])
-                    good = "Saved."
+                    done = 0
+                    for s in db.rows("SELECT * FROM stages WHERE ws=? AND status='manager' AND done_on IS NOT NULL", g.ws["id"]):       # these may have everything now
+                        if (pm := talk.contact(s)) and not rules.missing(len(flow.photos(s)), flow.cert_ok(s)): done += talk.settle(pm, s["id"]) == "ready"
+                    good = "Saved." + (f" {done} stage{'s are' if done > 1 else ' is'} now ready for demand." if done else "")
             elif too_many("account", 10, 900): wrong = "Too many tries. Please wait 15 minutes."
             elif not check_password_hash(g.person["pw"], request.form.get("password", "")): wrong = "That is not your current password."
             elif f("what") == "password":
