@@ -38,7 +38,7 @@ def announce(s, intro="", later=False):
     if s["done_on"]:        # he already said it is finished, so ask only for what is left
         question, buttons = rules.next_question(len(flow.photos(s)), flow.cert_ok(s), s["done_on"], s["name"])
         text = f"{start}{title(s)}: {question}"
-    else: text, buttons = f"{start}Is {title(s)} finished?\n{when}", (("Finished", "fin"), ("Not finished", "when"), ("Blocked", "why"))
+    else: text, buttons = f"{start}Is {title(s)} finished?\n{when}", (("Finished", "fin"), ("Not yet", "when"), ("Blocked", "why"))
     if later: buttons = (*buttons, ("Later", "later"))
     if p and (p["chat_id"] or sample(s["ws"])):
         if tell(p, text, s, press(s, buttons)): return True
@@ -51,7 +51,11 @@ def announce(s, intro="", later=False):
 def alert(s, text, **about):
     """Tell the CRM team on Telegram, if they joined it. The website shows it either way."""
     for p in flow.people(s["ws"], "crm"):
-        if p["chat_id"]: tell(p, text, about.get("about", s))
+        if p["chat_id"]: tell(p, ("For the CRM team:\n" if both(p) else "") + text, about.get("about", s))
+
+def both(p):
+    """One phone is the CRM team and the project manager, as in a trial. Then each message has to say who it is for."""
+    return bool(p["chat_id"] and db.row("SELECT 1 FROM people WHERE ws=? AND chat_id=? AND role='manager'", p["ws"], p["chat_id"]))
 
 def said(p, s, text, photos=0):
     db.run("INSERT INTO messages(ws,person_id,stage_id,mine,text,photos,at) VALUES(?,?,?,1,?,?,?)", p["ws"], p["id"], s["id"], text[:1000], photos, db.stamp())
@@ -87,7 +91,7 @@ def tap(p, s, what):
         step(p, None, s["id"])
         if flats.open_(s): return flats.ask(p, s)
         if s["done_on"]: return settle(p, s["id"])
-        return tell(p, rules.next_question(0, None, None)[0], s, press(s, rules.WHEN))
+        return tell(p, f"{title(s)}:\n{rules.next_question(0, None, None)[0]}", s, press(s, rules.WHEN))
     if what in ("d0", "d1"):
         said(p, s, "Today" if what == "d0" else "Yesterday")
         events.track(s["ws"], "manager_replied")
@@ -95,11 +99,11 @@ def tap(p, s, what):
         step(p, None, s["id"])
         return settle(p, s["id"])
     if what == "when":
-        said(p, s, "Not finished")
-        return form.ask(p, s)
+        said(p, s, "Not yet")
+        return form.ask(p, s, title(s) + ":")
     if what == "why":
         step(p, "why", s["id"])
-        return tell(p, "What is stopping the work? Tap one, or type it.", s, press(s, form.REASONS))
+        return tell(p, f"{title(s)}:\nWhat is stopping the work? Tap one, or type it.", s, press(s, form.REASONS))
 
 def same_delay(s):
     """The delay he is still talking about, if this new date only corrects or completes it."""
@@ -161,7 +165,8 @@ def carry_out(p, s, choice):
             d, why = form.sofar(s), flow.cause(choice["words"])
             form.put(s, kind=form.kinds(d.get("kind"), why), words=form.words(d.get("words"), choice["words"] if why else ""), restart=rules.restart(choice["words"]) or d.get("restart"))
             return form.ask(p, s)
-        tell(p, choice["question"], s, press(s, (*(choice.get("buttons") or ()), *((("Later", "later"),) if daily.more(p) else ()))))
+        # he may have several stages, so name the one we ask about
+        tell(p, choice["question"].replace("Is it finished?", f"Is {title(s)} finished?", 1), s, press(s, (*(choice.get("buttons") or ()), *((("Later", "later"),) if daily.more(p) else ()))))
     elif kind == "move_date":
         old, before, d, latest = s["plan"], same_delay(s), form.sofar(s), choice.get("words") or ""
         words = choice.get("why") or latest
@@ -185,7 +190,7 @@ def carry_out(p, s, choice):
         if later: step(p, "cert", sid)
     elif kind == "blocked":
         s = act(ws, sid, "siteyes", "block", why=choice["why"], kind=choice.get("kind"))
-        alert(s, f"{title(s)} is blocked: {s['blocked']}.{money(s)}")
+        alert(s, f"{title(s)} is blocked{'' if s['blocked'] == 'Other' else ': ' + s['blocked']}.{money(s)}")
         mail.queue(s, "BLOCKED", {"kind": flow.last_delay(sid)["kind"]}, s["blocked"])
         if not choice.get("ticking"): form.ask(p, s, "Told the CRM team.")
     elif kind == "ask_crm":
