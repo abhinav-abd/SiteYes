@@ -62,7 +62,8 @@ def test_later_counts_as_an_answer_today_and_he_is_asked_tomorrow(tg, ws, six, a
     at(8, 8); press(tg, 1, "Start")
     for _ in range(6): press(tg, 1, "Later")
     n = len(tg.said(1)); at(8, 9); talk.clock(); assert len(tg.said(1)) == n and not any("No reply" in t for t in tg.said(5))
-    at(9); talk.clock(); assert tg.said(1)[-1].startswith("Reminder: 6 stages")
+    at(9); talk.clock(); assert tg.said(1)[-1].startswith("Reminder: 6 stages") and not any("No reply" in t for t in tg.said(5))
+    at(10); talk.clock(); assert len([t for t in tg.said(5) if "No reply" in t]) == 1, "still nothing a day after that reminder"
 
 def test_answering_a_quoted_or_older_stage_keeps_the_place(tg, ws, six):
     press(tg, 1, "Start"); first = db.row("SELECT tg_id FROM messages WHERE stage_id=? ORDER BY id DESC LIMIT 1", six[0])["tg_id"]

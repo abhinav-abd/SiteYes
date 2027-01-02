@@ -40,8 +40,8 @@ def question(p):
     talk.announce(s, f"{n - len(left['ids']) + 1} of {n}" if n > 1 else "", later=n > 1)
 
 def later(p, sid):
-    """He cannot say now. That is an answer too, so nobody has to call today."""
-    db.run("UPDATE stages SET quiet_since=?, alerted=NULL WHERE id=? AND status='manager'", db.stamp(), sid)
+    """He cannot say now. That is an answer too: he is asked again tomorrow, and nobody has to call before the day after."""
+    db.run("UPDATE stages SET quiet_since=?, alerted=NULL WHERE id=? AND status='manager'", db.stamp()[:10] + " 23:59", sid)
     left = run(p)
     if left and left["ids"][0] == sid: return go_on(p, skip=True)
     talk.tell(p, "Noted. I will ask you again tomorrow.", flow.stage(p["ws"], sid))

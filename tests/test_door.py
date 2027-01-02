@@ -156,3 +156,11 @@ def test_people_folds_the_form_once_there_is_a_manager(asha):
     assert 'name="sec" open' in asha.c.get("/people").text
     asha.form("/people", what="add", name="Dev", role="manager", phone="98200 11111"); assert 'name="sec" open' not in asha.c.get("/people").text
     assert 'name="sec" open' in asha.form("/people", what="add", name="9", role="manager", phone="98200 11111").text, "a mistake keeps the form open"
+
+def test_one_call_note_can_cover_every_stage_he_is_silent_about(asha):
+    asha.form("/people", what="add", name="Dev", role="manager", code="+91", phone="9820011111"); ws = db.row("SELECT ws FROM people WHERE name='Dev'")["ws"]
+    ids = [flow.add_stage(ws, "B", f"Level {n}", db.day(1), locked=True) for n in (1, 2, 3)]
+    for i in ids: flow.act(ws, i, "siteyes", "ask")
+    db.run("UPDATE stages SET alerted='x' WHERE id IN (?,?)", *ids[:2]); new = db.day(9)
+    out = asha.api("call", stage=ids[0], text=f"Labour short, will finish on {db.nice(new)}", all=True).get_json()
+    assert [x["plan"] for x in out["items"]] == [new, new, db.day(1)], "only the ones that need a call"
