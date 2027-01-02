@@ -125,8 +125,8 @@ def decide(p, s, latest=""):
         elif lengths(rules.clean(said)) > 1: choice = {"action": "ask", "form": True, "question": "When will it be finished? Type a date, like 2 Jan.", "reason": "He gave two lengths of time, so he is asked for the date."}
     by_ai = choice is not None
     if not by_ai: choice = plus(s, rules.decide(photos, cert, said, p["step"], done, s["name"]), said)
-    elif choice["action"] == "ask" and (choice["date"] or done) and rules.missing(photos, cert):       # only proof is missing, so use our own short question
-        choice["question"], choice["buttons"] = rules.next_question(photos, cert, choice["date"] or done, s["name"])
+    elif choice["action"] == "ask" and not choice.get("form") and (choice.get("date") or done) and rules.missing(photos, cert):       # only proof is missing, so use our own short question
+        choice["question"], choice["buttons"] = rules.next_question(photos, cert, choice.get("date") or done, s["name"])
     if choice["action"] == "ask" and asked(s) >= 3 and not (choice.get("date") and not done):
         choice = {"action": "ask_crm", "question": f"His last reply was: {(said or 'only photos or a file')[:200]}", "reason": "Three questions did not settle it, so a person should."}
     choice["by"] = "ai" if by_ai else "rules"
