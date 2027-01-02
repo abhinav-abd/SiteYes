@@ -269,7 +269,7 @@ def test_call_is_logged_from_a_voice_note(tg, ws, sid, monkeypatch):
 
 def test_a_call_that_changes_nothing_gives_one_more_day(tg, ws, sid):
     alerted(tg, ws, sid); tg.msg(5, "He did not pick up")
-    s = flow.stage(ws, sid); assert s["status"] == "manager" and not s["alerted"] and "1 more day" in tg.said(5)[-1]
+    s = flow.stage(ws, sid); assert s["status"] == "manager" and not s["alerted"] and "wait for a reply until" in tg.said(5)[-1]
 
 def test_a_call_never_makes_a_stage_ready(tg, ws, sid):
     alerted(tg, ws, sid); tg.msg(5, "Dev says slab finished yesterday")

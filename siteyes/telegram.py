@@ -141,6 +141,7 @@ def on_message(m):
     if not people: return api("sendMessage", chat_id=chat, text="Please ask your CRM team for your own SiteYes invite link.")
     to_call = stages(people, "crm", "status='manager' AND alerted IS NOT NULL")
     if (m.get("voice") or m.get("audio")) and (to_call or m.get("reply_to_message") or any(p["role"] == "manager" for p in people)): return repeat(people, m)       # it comes back as words when he taps Yes
+    if (other := elsewhere(people, m, text)) is not None: return other or None
     if any(form.typed(p, text) for p in people if p["role"] == "manager" and not m.get("photo") and not m.get("document")): return None
     if re.search(r"\.(xlsx|csv|xls)$", (m.get("document") or {}).get("file_name") or "", re.I) and any(p["role"] == "manager" for p in people): return plan(people, m)
     quoted = m.get("reply_to_message", {}).get("message_id")
@@ -155,7 +156,7 @@ def on_message(m):
     if not any(p["role"] == "manager" for p in people): return api("sendMessage", chat_id=chat, text="Nothing is waiting for you. I will message you when there is news.")
     if not waiting:
         # a certificate that comes after the stage was marked ready
-        if (m.get("document") or m.get("photo")) and (owed := [x for x in stages(people, "manager", "status IN ('crm','raised') AND cert_file IS NULL") if flow.cert_rule(x[1]["ws"]) == "later"]):
+        if (m.get("document") or m.get("photo")) and (owed := [x for x in stages(people, "manager", "status IN ('crm','raised') AND cert_file IS NULL") if flow.cert_rule(x[1]["ws"]) != "none"]):
             if len(owed) == 1 or (owed := [x for x in owed if x[0]["step"] == "cert" and x[0]["stage_id"] == x[1]["id"]] or owed) and len(owed) == 1: return take(*owed[0], m, text)
             return pick(chat, m, owed, "Which stage is this certificate for?")
         ahead = stages(people, "manager", "status IN ('planned','draft','blocked')")
@@ -167,12 +168,33 @@ def on_message(m):
     if not chosen and len(waiting) > 1: return pick(chat, m, waiting, "Which stage is this about?")
     return take(*(chosen or waiting)[0], m, text)
 
+def elsewhere(people, m, text):
+    """He names a stage that is not the one we are talking about. One wrong floor can raise a wrong demand, so never guess.
+    Returns None when this does not apply, and otherwise what on_message should return."""
+    if not text or m.get("reply_to_message") or not any(p["role"] == "manager" for p in people): return None
+    mine = stages(people, "manager", "status IN ('manager','planned','draft','blocked')")
+    found = talk.named(mine, text)
+    kind, when = rules.read(text)
+    if found is None or not (m.get("photo") or m.get("document") or kind and (found or when or kind == "finished")): return None        # "labour shifted to 3rd floor" is only a detail
+    waiting = [x for x in mine if x[1]["status"] == "manager"]
+    now = [x for x in mine if x[0]["stage_id"] == x[1]["id"] and (x[0]["step"] or x[1]["status"] == "manager")] or (waiting if len(waiting) == 1 else [])
+    if any(s["id"] == n["id"] for _, s in found for _, n in now): return None
+    if len(found) == 1 and not now:
+        db.run("UPDATE people SET stage_id=?, step=NULL WHERE id=?", found[0][1]["id"], found[0][0]["id"])
+        return take(db.row("SELECT * FROM people WHERE id=?", found[0][0]["id"]), found[0][1], m, text) or ()
+    options = found + [x for x in now if x not in found] or waiting
+    if not options: return None
+    for p, _ in now:
+        if p["step"] in ("confirm", "more"): talk.step(p, None)      # that conversation was finished
+    pick(m["chat"]["id"], m, options, "Which stage is this about?")
+    return ()
+
 def note(p, s, m, text):
     """Someone from the CRM team tells us about their call."""
     try:
         old = s["plan"]
         s, summary = calls.log(s, p["name"], text, bool(m.get("spoken")))
-        new = {"planned": f" New date {db.nice(s['plan'])}, was {db.nice(old)}." if s["plan"] != old else "", "blocked": " Marked as blocked.", "manager": "" if talk.unsent(s, talk.contact(s)) else " I will wait 1 more day for a reply."}.get(s["status"], "")
+        new = {"planned": f" New date {db.nice(s['plan'])}, was {db.nice(old)}." if s["plan"] != old else "", "blocked": " Marked as blocked.", "manager": "" if talk.unsent(s, talk.contact(s)) else f" I will wait for a reply until {db.nice(s['due'])}."}.get(s["status"], "")
         talk.tell(p, f"Logged the call about {flow.title(s)}:\n{summary}\n{new.strip()}".rstrip(), s, talk.press(s, (("Undo", "unlog"),)))
     except flow.Refused as no: talk.tell(p, str(no), s)
 
@@ -218,7 +240,9 @@ def on_button(cb):
     crm = next((p for p in mine if p["role"] == "crm"), None)
     if what == "pick" and (p or crm):
         kept, done = held.pop(chat, []), []
-        if p: db.run("UPDATE people SET stage_id=? WHERE id=?", s["id"], p["id"])
+        if p:       # an open question about another stage is not answered by this
+            db.run("UPDATE people SET stage_id=?, step=CASE WHEN stage_id=? THEN step END WHERE id=?", s["id"], s["id"], p["id"])
+            p = db.row("SELECT * FROM people WHERE id=?", p["id"])
         for m in kept:
             words, now = (m.get("text") or m.get("caption") or "").strip(), db.row("SELECT * FROM stages WHERE id=?", s["id"])
             if p: done.append(take(p, now, m, words))

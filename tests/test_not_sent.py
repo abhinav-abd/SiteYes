@@ -43,8 +43,8 @@ def test_insights_count_only_what_reached_him(asha, monkeypatch):
     x = asha.c.get("/api/insights").get_json(); assert (x["asked"], x["out"], x["contacted"]) == (1, 1, 1)
 
 def test_a_call_note_does_not_promise_to_wait_for_someone_not_asked(tg, ws, sid):
-    ask(ws, sid); db.run("UPDATE stages SET alerted='2026-01-01 09:00'"); tg.msg(5, "He will check and tell"); assert "1 more day" in tg.said(5)[-1]
-    db.run("UPDATE people SET chat_id=NULL WHERE role='manager'"); db.run("UPDATE stages SET alerted='2026-01-01 09:00'"); tg.msg(5, "He will check and tell"); assert "Logged the call" in tg.said(5)[-1] and "1 more day" not in tg.said(5)[-1]
+    ask(ws, sid); db.run("UPDATE stages SET alerted='2026-01-01 09:00'"); tg.msg(5, "He will check and tell"); assert "wait for a reply until" in tg.said(5)[-1]
+    db.run("UPDATE people SET chat_id=NULL WHERE role='manager'"); db.run("UPDATE stages SET alerted='2026-01-01 09:00'"); tg.msg(5, "He will check and tell"); assert "Logged the call" in tg.said(5)[-1] and "wait for a reply" not in tg.said(5)[-1]
 
 def test_a_name_or_tower_with_code_in_it_is_only_text(asha):
     ws = db.row("SELECT id FROM workspaces ORDER BY id DESC LIMIT 1")["id"]; flow.add_person(ws, "Dev", "manager", "<b>x</b>", "+91 98200 11111")

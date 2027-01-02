@@ -152,6 +152,19 @@ def talking(options, text):
         names = lambda x: {title(x).split(", ")[0].lower(), x["name"].lower().replace(" slab", "")}
         return None if any(n in low for _, o in options for n in names(o) - names(s)) else (p, s)
 
+_FLOOR = r"\b(\d{1,3}) ?(?:st|nd|rd|th)? ?(?:floor|flr|manzil|mazla|majla|mala)\b|\b(\d{1,3})(?:st|nd|rd|th) slab\b"
+
+def named(options, text):
+    """The stages his words name, by floor, tower or work. None when he names nothing, and an empty list when it is not one of these."""
+    low = rules.clean(text)
+    floors = {int(a or b) for a, b in re.findall(_FLOOR, low)}
+    said_tower = {t for t in {s["tower"].lower() for _, s in options} if re.search(rf"\b(tower|block|wing) ?{re.escape(re.sub(r'^(tower|block|wing) ?', '', t))}\b", low)}
+    work = lambda s: re.sub(r"^(\d+\w\w|ground) floor ", "", s["name"].lower())
+    works = {work(s) for _, s in options if len(work(s)) > 4 and work(s) in low} - {"slab"}
+    if not floors and not said_tower and not works: return None
+    floor = lambda s: (m := re.search(r"(\d+)\w\w floor", s["name"].lower())) and int(m[1])
+    return [(p, s) for p, s in options if (not floors or floor(s) in floors) and (not said_tower or s["tower"].lower() in said_tower) and (not works or work(s) in works)]
+
 def settle(p, sid, latest=""):
     """After his photos, files and words are in, choose one next action and do it."""
     s = db.row("SELECT * FROM stages WHERE id=?", sid)
@@ -184,8 +197,10 @@ def carry_out(p, s, choice):
             d, why = form.sofar(s), flow.cause(choice["words"])
             form.put(s, kind=form.kinds(d.get("kind"), why), words=form.words(d.get("words"), choice["words"] if why else ""), restart=rules.restart(choice["words"]) or d.get("restart"))
             return form.ask(p, s)
-        # he may have several stages, so name the one we ask about
-        tell(p, choice["question"].replace("Is it finished?", f"Is {title(s)} finished?", 1), s, press(s, (*(choice.get("buttons") or ()), *((("Later", "later"),) if daily.more(p) else ()))))
+        # he may have several stages, so name the one we ask about, and say back the date we took
+        words = choice["question"].replace("Is it finished?", f"Is {title(s)} finished?", 1)
+        if title(s) not in words: words = f"{title(s)}{', finished ' + db.nice(s['done_on']) + '.' if s['done_on'] and choice.get('date') else ':'}\n{words}"
+        tell(p, words, s, press(s, (*(choice.get("buttons") or ()), *((("Later", "later"),) if daily.more(p) else ()))))
     elif kind == "move_date":
         old, before, d, latest = s["plan"], same_delay(s), form.sofar(s), choice.get("words") or ""
         words = choice.get("why") or latest
@@ -205,7 +220,7 @@ def carry_out(p, s, choice):
         step(p, None)
         alert(s, f"{title(s)} is ready for demand.{money(s)} The photos{' and certificate' if s['cert_file'] else ''} are in SiteYes.")
         mail.queue(s, "READY")
-        tell(p, f"Thank you. Finished {db.nice(s['finished'])}. The CRM team can raise the demand. If that date is wrong, tell them." + ("\nPlease send the architect's certificate here when you have it." if (later := not s["cert_file"] and flow.cert_rule(ws) == "later") else ""), s)
+        tell(p, f"Thank you. {title(s)} finished {db.nice(s['finished'])}. The CRM team can raise the demand. If that date is wrong, tell them." + ("\nPlease send the architect's certificate here when you have it." if (later := not s["cert_file"] and flow.cert_rule(ws) == "later") else ""), s)
         if later: step(p, "cert", sid)
     elif kind == "blocked":
         s = act(ws, sid, "siteyes", "block", why=choice["why"], kind=choice.get("kind"))

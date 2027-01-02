@@ -205,6 +205,7 @@ def act(ws, sid, role, action, who=None, **data):
                "cert_file": None, "note": None, "round": s["round"] + 1}
         detail = why
     elif action == "raise":
+        if not cert_ok(s) and not db.row("SELECT sample FROM workspaces WHERE id=?", ws)["sample"]: raise Refused("The architect's certificate has not come yet, and this project waits for it. You can change that in Account.")
         new = {"status": "raised", "due": None, "raised_at": db.stamp()}
     elif action == "unraise":
         new = {"status": "crm", "due": db.day(DAYS["crm"]), "raised_at": None}
